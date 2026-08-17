@@ -3,7 +3,7 @@ from pathlib import Path
 
 import pytest
 
-from serena_skill_cli.tools import edit_args, find_args, refs_args
+from serena_skill_cli.tools import declaration_args, edit_args, find_args, refs_args
 
 
 def ns(**kwargs):
@@ -61,3 +61,16 @@ def test_content_file_rejects_undecodable_bytes(tmp_path: Path):
 
     with pytest.raises(ValueError, match="--content-file must contain valid UTF-8 text"):
         edit_args(ns(edit_command="replace-body", name="x", path="a.py", content=None, content_file=content))
+
+
+def test_declaration_regex_requires_exactly_one_capture_group():
+    with pytest.raises(ValueError, match="exactly one capture group"):
+        declaration_args(ns(path="a.py", regex="Foo", within=None, body=False, info=False))
+    with pytest.raises(ValueError, match="exactly one capture group"):
+        declaration_args(ns(path="a.py", regex="(Foo)(Bar)", within=None, body=False, info=False))
+
+
+def test_declaration_regex_accepts_one_capture_group():
+    tool, args = declaration_args(ns(path="a.py", regex=r"def (foo)\(", within=None, body=False, info=False))
+    assert tool == "find_declaration"
+    assert args["regex"] == r"def (foo)\("
