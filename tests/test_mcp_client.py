@@ -7,7 +7,7 @@ import pytest
 
 import serena_skill_cli.mcp_client as mcp_client_module
 from serena_skill_cli.errors import MCPConnectionError, MCPSessionExpiredError, SerenaToolError
-from serena_skill_cli.mcp_client import MCPClient, _normalize_result
+from serena_skill_cli.mcp_client import MCPClient, _MAX_ERROR_FALLBACK_LENGTH, _normalize_result
 
 
 @dataclass
@@ -36,6 +36,14 @@ def test_normalize_empty_structured_content_is_preserved():
 def test_normalize_error_raises_concise_tool_error():
     with pytest.raises(SerenaToolError, match="bad symbol"):
         _normalize_result(FakeResult({"isError": True, "content": [{"type": "text", "text": "bad symbol"}]}))
+
+
+def test_normalize_error_truncates_unrecognized_oversized_payload():
+    with pytest.raises(SerenaToolError) as error:
+        _normalize_result(FakeResult({"isError": True, "diagnostics": "x" * (_MAX_ERROR_FALLBACK_LENGTH + 1)}))
+
+    assert len(str(error.value)) == _MAX_ERROR_FALLBACK_LENGTH + 3
+    assert str(error.value).endswith("...")
 
 
 @pytest.mark.asyncio

@@ -23,6 +23,7 @@ class _MissingResponse:
 
 
 _MISSING = _MissingResponse()
+_MAX_ERROR_FALLBACK_LENGTH = 2_000
 
 
 def _error_text(data: dict[str, Any]) -> str:
@@ -32,7 +33,10 @@ def _error_text(data: dict[str, Any]) -> str:
         texts = [text for text in texts if isinstance(text, str) and text]
         if texts:
             return "\n".join(texts)
-    return str(data)
+    text = str(data)
+    if len(text) <= _MAX_ERROR_FALLBACK_LENGTH:
+        return text
+    return f"{text[:_MAX_ERROR_FALLBACK_LENGTH]}..."
 
 
 def _normalize_result(result: Any) -> Any:
