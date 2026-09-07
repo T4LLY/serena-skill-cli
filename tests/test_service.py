@@ -36,6 +36,7 @@ class FakeClient:
     async def list_tools(self, _url, **kwargs):
         self.list_calls += 1
         self.last_session = (kwargs.get("session_id"), kwargs.get("protocol_version"))
+        self.last_timeout = kwargs.get("timeout")
         return ["find_symbol"]
 
 
@@ -425,6 +426,24 @@ async def test_warm_server_tool_call_uses_normal_operation_timeout(tmp_path: Pat
     await service.call_tool("find_symbol", {"name_path_pattern": "Foo"})
 
     assert client.last_timeout == pytest.approx(30.0)
+
+
+@pytest.mark.asyncio
+async def test_recent_server_list_tools_uses_remaining_startup_timeout(tmp_path: Path, monkeypatch):
+    monkeypatch.setenv("SERENA_SKILL_STATE_DIR", str(tmp_path / "state"))
+    project = tmp_path / "repo-list-startup-timeout"
+    project.mkdir()
+    service = SerenaService(project, timeout=30.0, startup_timeout=120.0)
+    client = FakeClient()
+    service.client = client
+    state = ServerState(**{**cached_state(project).__dict__, "started_at": 990.0})
+    state.save(service.paths.state_file)
+    monkeypatch.setattr(service_module.time, "time", lambda: 1000.0)
+    monkeypatch.setattr(service_module, "process_alive", lambda pid: pid == 123)
+
+    await service.list_tools()
+
+    assert client.last_timeout == pytest.approx(110.0)
 
 
 @pytest.mark.asyncio

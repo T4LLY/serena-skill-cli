@@ -243,6 +243,7 @@ class SerenaService:
             state.url,
             session_id=state.mcp_session_id,
             protocol_version=state.mcp_protocol_version,
+            timeout=self._tool_timeout(state),
         )
 
     async def list_tools(self) -> list[str]:

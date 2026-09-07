@@ -323,6 +323,7 @@ class MCPClient:
         *,
         session_id: str | None = None,
         protocol_version: str | None = None,
+        timeout: float | None = None,
     ) -> list[str]:
         if session_id and protocol_version:
             tools: list[str] = []
@@ -330,7 +331,9 @@ class MCPClient:
             seen_cursors: set[str] = set()
             while True:
                 params = {} if cursor is None else {"cursor": cursor}
-                result = await self._cached_request(url, session_id, protocol_version, "tools/list", params)
+                result = await self._cached_request(
+                    url, session_id, protocol_version, "tools/list", params, timeout=timeout
+                )
                 page_tools = result.get("tools", []) if isinstance(result, dict) else []
                 tools.extend(
                     tool["name"] for tool in page_tools if isinstance(tool, dict) and isinstance(tool.get("name"), str)
@@ -362,7 +365,7 @@ class MCPClient:
                 seen_cursors.add(next_cursor)
                 cursor = next_cursor
 
-        return await self._legacy_session(url, op)
+        return await self._legacy_session(url, op, timeout=timeout)
 
     async def is_ready(
         self,
