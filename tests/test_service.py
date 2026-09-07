@@ -633,3 +633,30 @@ async def test_list_tools_recovers_when_ensure_session_raises_connection_error(t
     assert await service.list_tools() == ["find_symbol"]
     assert len(recovery_inputs) == 1
     assert client.list_calls == 1
+
+
+@pytest.mark.asyncio
+async def test_ensure_server_cleans_up_when_initial_state_save_fails(tmp_path: Path, monkeypatch):
+    monkeypatch.setenv("SERENA_SKILL_STATE_DIR", str(tmp_path / "state"))
+    project = tmp_path / "repo-save-failure"
+    project.mkdir()
+    service = SerenaService(project)
+    stopped = []
+
+    class FakeProc:
+        pid = 456
+
+        def poll(self):
+            return None
+
+    monkeypatch.setattr(service_module, "allocate_port", lambda _project: 19400)
+    monkeypatch.setattr(service_module, "spawn_server", lambda *_args, **_kwargs: FakeProc())
+    monkeypatch.setattr(service_module, "process_identity", lambda _pid: "proc-456")
+    monkeypatch.setattr(service_module, "stop_process", lambda *args, **kwargs: stopped.append((args, kwargs)))
+    monkeypatch.setattr(ServerState, "save", lambda *_args: (_ for _ in ()).throw(OSError("disk full")))
+
+    with pytest.raises(OSError, match="disk full"):
+        await service.ensure_server()
+
+    assert stopped == [((456,), {"expected_identity": "proc-456"})]
+    assert not service.paths.state_file.exists()

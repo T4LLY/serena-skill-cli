@@ -119,52 +119,60 @@ class SerenaService:
             if state:
                 self._discard_state(state)
 
-            global_lock = self.paths.root / "ports.lock"
-            async with FileLock(global_lock, timeout=self.startup_timeout):
-                port = allocate_port(self.project)
-                proc = spawn_server(self.project, port, self.context, self.paths.log_file, self.serena_command)
-                identity = process_identity(proc.pid)
-                state = ServerState(
-                    project=str(self.project),
-                    pid=proc.pid,
-                    port=port,
-                    url=f"http://127.0.0.1:{port}/mcp",
-                    context=self.context,
-                    started_at=time.time(),
-                    process_identity=identity,
-                )
-                state.save(self.paths.state_file)
-                deadline = time.monotonic() + self.startup_timeout
-                port_ready = False
-                while time.monotonic() < deadline:
-                    if proc.poll() is not None:
-                        break
-                    if is_listening(port):
-                        port_ready = True
-                        break
-                    await asyncio.sleep(0.15)
-
-            # Once Serena owns the listening socket, other projects can safely
-            # allocate ports while this project finishes MCP/LSP initialization.
-            if port_ready:
-                while time.monotonic() < deadline:
-                    if proc.poll() is not None:
-                        break
-                    remaining = max(0.1, deadline - time.monotonic())
-                    try:
-                        return await self._initialize_existing_server(state, timeout=min(5.0, remaining))
-                    except MCPConnectionError:
+            proc = None
+            identity = None
+            ready = False
+            try:
+                global_lock = self.paths.root / "ports.lock"
+                async with FileLock(global_lock, timeout=self.startup_timeout):
+                    port = allocate_port(self.project)
+                    proc = spawn_server(self.project, port, self.context, self.paths.log_file, self.serena_command)
+                    identity = process_identity(proc.pid)
+                    state = ServerState(
+                        project=str(self.project),
+                        pid=proc.pid,
+                        port=port,
+                        url=f"http://127.0.0.1:{port}/mcp",
+                        context=self.context,
+                        started_at=time.time(),
+                        process_identity=identity,
+                    )
+                    state.save(self.paths.state_file)
+                    deadline = time.monotonic() + self.startup_timeout
+                    port_ready = False
+                    while time.monotonic() < deadline:
+                        if proc.poll() is not None:
+                            break
+                        if is_listening(port):
+                            port_ready = True
+                            break
                         await asyncio.sleep(0.15)
 
-            if identity is not None:
-                stop_process(proc.pid, expected_identity=identity)
-            elif proc.poll() is None:
-                stop_process(proc.pid)
-            remove_state(self.paths.state_file)
-            tail = self.log_tail(30)
-            raise ServerStartError(
-                f"Serena MCP did not become ready for {self.project}.\nLog: {self.paths.log_file}\n{tail}"
-            )
+                # Once Serena owns the listening socket, other projects can safely
+                # allocate ports while this project finishes MCP/LSP initialization.
+                if port_ready:
+                    while time.monotonic() < deadline:
+                        if proc.poll() is not None:
+                            break
+                        remaining = max(0.1, deadline - time.monotonic())
+                        try:
+                            state = await self._initialize_existing_server(state, timeout=min(5.0, remaining))
+                            ready = True
+                            return state
+                        except MCPConnectionError:
+                            await asyncio.sleep(0.15)
+
+                tail = self.log_tail(30)
+                raise ServerStartError(
+                    f"Serena MCP did not become ready for {self.project}.\nLog: {self.paths.log_file}\n{tail}"
+                )
+            finally:
+                if proc is not None and not ready:
+                    if identity is not None:
+                        stop_process(proc.pid, expected_identity=identity)
+                    elif proc.poll() is None:
+                        stop_process(proc.pid)
+                    remove_state(self.paths.state_file)
 
     def _tool_timeout(self, state: ServerState) -> float:
         age = max(0.0, time.time() - state.started_at)
