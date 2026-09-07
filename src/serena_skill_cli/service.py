@@ -60,7 +60,12 @@ class SerenaService:
             return expected
         async with FileLock(self.paths.lock_file, timeout=self.startup_timeout):
             current = ServerState.load(self.paths.state_file)
-            if current and current != expected and self._state_matches(current) and self._process_matches_state(current):
+            if (
+                current
+                and current != expected
+                and self._state_matches(current)
+                and self._process_matches_state(current)
+            ):
                 if current.has_cached_session:
                     return current
                 expected = current
@@ -72,7 +77,12 @@ class SerenaService:
         """Replace only the MCP session, keeping the warm Serena/LSP process alive."""
         async with FileLock(self.paths.lock_file, timeout=self.startup_timeout):
             current = ServerState.load(self.paths.state_file)
-            if current and current != expected and self._state_matches(current) and self._process_matches_state(current):
+            if (
+                current
+                and current != expected
+                and self._state_matches(current)
+                and self._process_matches_state(current)
+            ):
                 if current.has_cached_session:
                     return current
                 expected = current
@@ -153,8 +163,7 @@ class SerenaService:
             remove_state(self.paths.state_file)
             tail = self.log_tail(30)
             raise ServerStartError(
-                f"Serena MCP did not become ready for {self.project}.\n"
-                f"Log: {self.paths.log_file}\n{tail}"
+                f"Serena MCP did not become ready for {self.project}.\nLog: {self.paths.log_file}\n{tail}"
             )
 
     def _tool_timeout(self, state: ServerState) -> float:
@@ -180,7 +189,10 @@ class SerenaService:
     async def call_tool(self, tool: str, arguments: dict, *, retry_safe: bool = False) -> object:
         """Fast-path one tool call, recovering once when retrying is safe."""
         state = await self.ensure_server(probe_existing=False)
-        state = await self.ensure_session(state)
+        try:
+            state = await self.ensure_session(state)
+        except MCPConnectionError:
+            state = await self._recover_server(state)
         try:
             return await self._call_with_state(state, tool, arguments)
         except MCPSessionExpiredError:
@@ -227,7 +239,10 @@ class SerenaService:
 
     async def list_tools(self) -> list[str]:
         state = await self.ensure_server(probe_existing=False)
-        state = await self.ensure_session(state)
+        try:
+            state = await self.ensure_session(state)
+        except MCPConnectionError:
+            state = await self._recover_server(state)
         try:
             return await self._list_tools_with_state(state)
         except MCPSessionExpiredError:

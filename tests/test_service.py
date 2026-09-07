@@ -206,6 +206,7 @@ async def test_mutating_call_default_is_not_retried_after_ambiguous_failure(tmp_
     assert client.ready_calls == 0
     assert client.initialize_calls == 0
 
+
 @pytest.mark.asyncio
 async def test_read_call_can_opt_in_to_retry_after_ambiguous_failure(tmp_path: Path, monkeypatch):
     monkeypatch.setenv("SERENA_SKILL_STATE_DIR", str(tmp_path / "state"))
@@ -570,3 +571,65 @@ async def test_list_tools_refresh_disconnect_recovers_server(tmp_path: Path, mon
     assert await service.list_tools() == ["find_symbol"]
     assert client.list_calls == 3
     assert recovery_inputs[0].mcp_session_id == "session-new"
+
+
+@pytest.mark.asyncio
+async def test_call_tool_recovers_when_ensure_session_raises_connection_error(tmp_path: Path, monkeypatch):
+    monkeypatch.setenv("SERENA_SKILL_STATE_DIR", str(tmp_path / "state"))
+    project = tmp_path / "repo"
+    project.mkdir()
+    service = SerenaService(project)
+    client = FakeClient()
+    service.client = client
+    state = cached_state(project)
+    state.save(service.paths.state_file)
+    monkeypatch.setattr(service_module, "process_alive", lambda pid: pid == 123)
+
+    async def failing_ensure_session(expected):
+        raise MCPConnectionError("session state changed")
+
+    recovered = ServerState(**{**state.__dict__, "mcp_session_id": "session-recovered"})
+    recovery_inputs = []
+
+    async def recover(current):
+        recovery_inputs.append(current)
+        return recovered
+
+    monkeypatch.setattr(service, "ensure_session", failing_ensure_session)
+    monkeypatch.setattr(service, "_recover_server", recover)
+
+    result = await service.call_tool("find_symbol", {"name_path_pattern": "Foo"})
+
+    assert result["tool"] == "find_symbol"
+    assert len(recovery_inputs) == 1
+    assert client.tool_calls == 1
+
+
+@pytest.mark.asyncio
+async def test_list_tools_recovers_when_ensure_session_raises_connection_error(tmp_path: Path, monkeypatch):
+    monkeypatch.setenv("SERENA_SKILL_STATE_DIR", str(tmp_path / "state"))
+    project = tmp_path / "repo"
+    project.mkdir()
+    service = SerenaService(project)
+    client = FakeClient()
+    service.client = client
+    state = cached_state(project)
+    state.save(service.paths.state_file)
+    monkeypatch.setattr(service_module, "process_alive", lambda pid: pid == 123)
+
+    async def failing_ensure_session(expected):
+        raise MCPConnectionError("session state changed")
+
+    recovered = ServerState(**{**state.__dict__, "mcp_session_id": "session-recovered"})
+    recovery_inputs = []
+
+    async def recover(current):
+        recovery_inputs.append(current)
+        return recovered
+
+    monkeypatch.setattr(service, "ensure_session", failing_ensure_session)
+    monkeypatch.setattr(service, "_recover_server", recover)
+
+    assert await service.list_tools() == ["find_symbol"]
+    assert len(recovery_inputs) == 1
+    assert client.list_calls == 1
