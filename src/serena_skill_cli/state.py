@@ -38,9 +38,25 @@ class ServerState:
                 time.sleep(0.05)
         try:
             data = json.loads(text)
-            return cls(**data)
+            if not isinstance(data, dict) or "version" not in data:
+                return None
+            state = cls(**data)
         except (json.JSONDecodeError, TypeError, ValueError):
             return None
+        if not (
+            type(state.project) is str
+            and type(state.pid) is int
+            and type(state.port) is int
+            and type(state.url) is str
+            and type(state.context) is str
+            and type(state.started_at) in {int, float}
+            and (state.process_identity is None or type(state.process_identity) is str)
+            and (state.mcp_session_id is None or type(state.mcp_session_id) is str)
+            and (state.mcp_protocol_version is None or type(state.mcp_protocol_version) is str)
+            and type(state.version) is int
+        ):
+            return None
+        return state
 
     def save(self, path: Path) -> None:
         path.parent.mkdir(parents=True, exist_ok=True)

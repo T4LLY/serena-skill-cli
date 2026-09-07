@@ -1,12 +1,16 @@
 from pathlib import Path
 
+import pytest
+
 import serena_skill_cli.state as state_module
 from serena_skill_cli.state import ServerState, remove_state
 
 
 def test_state_round_trip(tmp_path: Path):
     path = tmp_path / "state.json"
-    state = ServerState(project="/repo", pid=12, port=19400, url="http://127.0.0.1:19400/mcp", context="ide-assistant", started_at=1.0)
+    state = ServerState(
+        project="/repo", pid=12, port=19400, url="http://127.0.0.1:19400/mcp", context="ide-assistant", started_at=1.0
+    )
     state.save(path)
     assert ServerState.load(path) == state
 
@@ -17,6 +21,38 @@ def test_invalid_state_is_treated_as_missing(tmp_path: Path):
     assert ServerState.load(path) is None
     remove_state(path)
     assert not path.exists()
+
+
+def test_state_without_version_is_treated_as_missing(tmp_path: Path):
+    path = tmp_path / "state.json"
+    path.write_text(
+        '{"project":"/repo","pid":12,"port":19400,"url":"http://127.0.0.1:19400/mcp",'
+        '"context":"ide-assistant","started_at":1.0}',
+        encoding="utf-8",
+    )
+
+    assert ServerState.load(path) is None
+
+
+@pytest.mark.parametrize(
+    "field,value",
+    [
+        ("pid", '"12"'),
+        ("port", '"19400"'),
+        ("url", "12"),
+        ("started_at", '"1.0"'),
+        ("version", '"2"'),
+    ],
+)
+def test_type_corrupt_state_is_treated_as_missing(tmp_path: Path, field: str, value: str):
+    path = tmp_path / "state.json"
+    path.write_text(
+        '{"project":"/repo","pid":12,"port":19400,"url":"http://127.0.0.1:19400/mcp",'
+        f'"context":"ide","started_at":1.0,"version":2,"{field}":{value}}}',
+        encoding="utf-8",
+    )
+
+    assert ServerState.load(path) is None
 
 
 def test_v1_state_loads_without_cached_session(tmp_path: Path):
@@ -35,8 +71,13 @@ def test_v1_state_loads_without_cached_session(tmp_path: Path):
 def test_process_identity_round_trip(tmp_path: Path):
     path = tmp_path / "state.json"
     state = ServerState(
-        project="/repo", pid=12, port=19400, url="http://127.0.0.1:19400/mcp",
-        context="ide-assistant", started_at=1.0, process_identity="windows:12345"
+        project="/repo",
+        pid=12,
+        port=19400,
+        url="http://127.0.0.1:19400/mcp",
+        context="ide-assistant",
+        started_at=1.0,
+        process_identity="windows:12345",
     )
     state.save(path)
     assert ServerState.load(path) == state
@@ -45,9 +86,14 @@ def test_process_identity_round_trip(tmp_path: Path):
 def test_cached_session_round_trip(tmp_path: Path):
     path = tmp_path / "state.json"
     state = ServerState(
-        project="/repo", pid=12, port=19400, url="http://127.0.0.1:19400/mcp",
-        context="ide-assistant", started_at=1.0, mcp_session_id="abc",
-        mcp_protocol_version="2025-06-18"
+        project="/repo",
+        pid=12,
+        port=19400,
+        url="http://127.0.0.1:19400/mcp",
+        context="ide-assistant",
+        started_at=1.0,
+        mcp_session_id="abc",
+        mcp_protocol_version="2025-06-18",
     )
     state.save(path)
     loaded = ServerState.load(path)
