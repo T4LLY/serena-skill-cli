@@ -39,4 +39,5 @@ def test_tool_call_reports_invalid_args_json_cleanly(tmp_path, capsys):
     assert rc == 1
     error = capsys.readouterr().err
     assert '"error_type":"ValueError"' in error
+    assert '"ok"' not in error
     assert "--args-json must be valid JSON:" in error

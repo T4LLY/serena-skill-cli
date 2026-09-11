@@ -7,7 +7,7 @@ import sys
 from pathlib import Path
 
 from . import __version__
-from .output import envelope, render
+from .output import render
 from .project import resolve_project
 from .service import SerenaService
 from .skills import install_skills
@@ -126,7 +126,7 @@ def build_parser() -> argparse.ArgumentParser:
     return parser
 
 
-async def _run_async(ns) -> dict:
+async def _run_async(ns) -> object:
     project = resolve_project(ns.project)
     service = SerenaService(
         project,
@@ -138,30 +138,30 @@ async def _run_async(ns) -> dict:
 
     if ns.command == "skill":
         installed = install_skills(project, force=ns.force)
-        return envelope(ok=True, result=[str(p) for p in installed], project=str(project))
+        return [str(p) for p in installed]
 
     if ns.command == "server":
         if ns.server_command == "status":
-            return envelope(ok=True, result=await service.status(probe=ns.probe), project=str(project))
+            return await service.status(probe=ns.probe)
         if ns.server_command == "stop":
             await asyncio.to_thread(service.stop)
-            return envelope(ok=True, result={"stopped": True}, project=str(project))
+            return {"stopped": True}
         if ns.server_command == "restart":
             state = await service.restart()
-            return envelope(ok=True, result={"pid": state.pid, "url": state.url}, project=str(project))
+            return {"pid": state.pid, "url": state.url}
         if ns.server_command == "logs":
-            return envelope(ok=True, result=service.log_tail(ns.lines), project=str(project))
+            return service.log_tail(ns.lines)
         state = await service.ensure_server()
-        return envelope(ok=True, result={"pid": state.pid, "url": state.url}, project=str(project))
+        return {"pid": state.pid, "url": state.url}
 
     if ns.command in {"symbol", "edit"}:
         tool, arguments = ns.mapper(ns)
         result = await service.call_tool(tool, arguments, retry_safe=ns.command == "symbol")
-        return envelope(ok=True, result=result, tool=tool, project=str(project))
+        return result
     if ns.command == "tool":
         if ns.tool_command == "list":
             result = await service.list_tools()
-            return envelope(ok=True, result=result, project=str(project))
+            return result
         try:
             arguments = json.loads(ns.args_json)
         except json.JSONDecodeError as exc:
@@ -169,7 +169,7 @@ async def _run_async(ns) -> dict:
         if not isinstance(arguments, dict):
             raise ValueError("--args-json must decode to a JSON object")
         result = await service.call_tool(ns.name, arguments, retry_safe=False)
-        return envelope(ok=True, result=result, tool=ns.name, project=str(project))
+        return result
     raise AssertionError(f"Unhandled command: {ns.command}")
 
 
@@ -181,10 +181,10 @@ def main(argv: list[str] | None = None) -> int:
         print(render(data, pretty=ns.pretty))
         return 0
     except KeyboardInterrupt:
-        print(render(envelope(ok=False, error="Interrupted"), pretty=getattr(ns, "pretty", False)), file=sys.stderr)
+        print(render({"error": "Interrupted"}, pretty=getattr(ns, "pretty", False)), file=sys.stderr)
         return 130
     except Exception as exc:
-        print(render(envelope(ok=False, error=str(exc), error_type=type(exc).__name__), pretty=getattr(ns, "pretty", False)), file=sys.stderr)
+        print(render({"error": str(exc), "error_type": type(exc).__name__}, pretty=getattr(ns, "pretty", False)), file=sys.stderr)
         return 1
 
 
