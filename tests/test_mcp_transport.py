@@ -139,12 +139,14 @@ async def test_terminate_session_uses_delete_with_session_header():
     await make_transport(handler).terminate_session(
         "http://127.0.0.1:19400/mcp",
         "orphan-session",
+        "2025-11-25",
         timeout=0.5,
     )
 
     request = observed["request"]
     assert request.method == "DELETE"
     assert request.headers["Mcp-Session-Id"] == "orphan-session"
+    assert request.headers["MCP-Protocol-Version"] == "2025-11-25"
 
 
 @pytest.mark.asyncio

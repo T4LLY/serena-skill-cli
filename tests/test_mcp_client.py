@@ -404,15 +404,18 @@ async def test_initialize_timeout_terminates_acquired_session(monkeypatch):
     mcp_client_package = types.ModuleType("mcp.client")
     streamable_module = types.ModuleType("mcp.client.streamable_http")
     streamable_module.streamable_http_client = fake_streamable_http_client
+    types_module = types.ModuleType("mcp.types")
+    types_module.LATEST_PROTOCOL_VERSION = "2025-11-25"
     monkeypatch.setitem(sys.modules, "mcp", mcp_module)
     monkeypatch.setitem(sys.modules, "mcp.client", mcp_client_package)
     monkeypatch.setitem(sys.modules, "mcp.client.streamable_http", streamable_module)
+    monkeypatch.setitem(sys.modules, "mcp.types", types_module)
 
     client = MCPClient(timeout=0.01)
     terminated = []
 
-    async def terminate(url, session_id, *, timeout):
-        terminated.append((url, session_id, timeout))
+    async def terminate(url, session_id, protocol_version, *, timeout):
+        terminated.append((url, session_id, protocol_version, timeout))
 
     monkeypatch.setattr(
         client._cached_transport,
@@ -423,4 +426,4 @@ async def test_initialize_timeout_terminates_acquired_session(monkeypatch):
     with pytest.raises(MCPConnectionError, match="initialization timed out"):
         await client.initialize_session("http://127.0.0.1:19400/mcp")
 
-    assert terminated == [("http://127.0.0.1:19400/mcp", "orphan-session", 0.01)]
+    assert terminated == [("http://127.0.0.1:19400/mcp", "orphan-session", "2025-11-25", 0.01)]

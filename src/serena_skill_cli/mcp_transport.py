@@ -61,13 +61,24 @@ class CachedMCPTransport:
         if not cls._supports_url(url):
             raise MCPConnectionError(f"Cached-session fast path only supports local HTTP MCP URLs: {url}")
 
-    async def terminate_session(self, url: str, session_id: str, *, timeout: float) -> None:
+    async def terminate_session(
+        self,
+        url: str,
+        session_id: str,
+        protocol_version: str,
+        *,
+        timeout: float,
+    ) -> None:
         """Best-effort termination for a session created by a timed-out initialize."""
         if not self._supports_url(url):
             return
+        headers = {
+            "Mcp-Session-Id": session_id,
+            "MCP-Protocol-Version": protocol_version,
+        }
         try:
             async with self._client_factory(timeout=timeout, trust_env=False) as client:
-                await client.delete(url, headers={"Mcp-Session-Id": session_id})
+                await client.delete(url, headers=headers)
         except httpx.RequestError:
             pass
 

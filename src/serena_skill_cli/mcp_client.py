@@ -137,9 +137,12 @@ class MCPClient:
             return await asyncio.wait_for(run(), timeout=limit)
         except TimeoutError as exc:
             if acquired_session_id:
+                from mcp.types import LATEST_PROTOCOL_VERSION
+
                 await self._cached_transport.terminate_session(
                     url,
                     acquired_session_id,
+                    LATEST_PROTOCOL_VERSION,
                     timeout=min(1.0, self.health_timeout),
                 )
             raise MCPConnectionError(f"MCP initialization timed out after {limit:g}s for {url}") from exc
