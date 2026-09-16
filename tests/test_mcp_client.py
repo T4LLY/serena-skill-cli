@@ -3,7 +3,7 @@ from dataclasses import dataclass
 
 import pytest
 
-from serena_skill_cli.errors import MCPConnectionError, MCPSessionExpiredError, SerenaToolError
+from serena_skill_cli.errors import MCPCallError, MCPConnectionError, MCPSessionExpiredError, SerenaToolError
 from serena_skill_cli.mcp_client import _MAX_ERROR_FALLBACK_LENGTH, MCPClient, _normalize_result
 
 
@@ -95,7 +95,6 @@ async def test_initialize_session_keeps_server_session_alive(monkeypatch):
     }
 
 
-
 @pytest.mark.asyncio
 async def test_cached_call_forwards_explicit_timeout(monkeypatch):
     client = MCPClient(timeout=2)
@@ -131,6 +130,41 @@ async def test_is_ready_propagates_expired_cached_session(monkeypatch):
         await client.is_ready(
             "http://127.0.0.1:19400/mcp",
             session_id="expired",
+            protocol_version="2025-06-18",
+        )
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("error_type", [MCPConnectionError, MCPCallError, SerenaToolError])
+async def test_is_ready_returns_false_for_expected_mcp_failures(monkeypatch, error_type):
+    client = MCPClient(timeout=2)
+
+    async def failed(*_args, **_kwargs):
+        raise error_type("expected failure")
+
+    monkeypatch.setattr(client, "_cached_request", failed)
+    assert (
+        await client.is_ready(
+            "http://127.0.0.1:19400/mcp",
+            session_id="cached",
+            protocol_version="2025-06-18",
+        )
+        is False
+    )
+
+
+@pytest.mark.asyncio
+async def test_is_ready_propagates_unexpected_errors(monkeypatch):
+    client = MCPClient(timeout=2)
+
+    async def failed(*_args, **_kwargs):
+        raise RuntimeError("implementation bug")
+
+    monkeypatch.setattr(client, "_cached_request", failed)
+    with pytest.raises(RuntimeError, match="implementation bug"):
+        await client.is_ready(
+            "http://127.0.0.1:19400/mcp",
+            session_id="cached",
             protocol_version="2025-06-18",
         )
 

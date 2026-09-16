@@ -240,9 +240,7 @@ class MCPClient:
             return True
         except MCPSessionExpiredError:
             raise
-        except BaseException as exc:
-            if not isinstance(exc, Exception):
-                raise
+        except (MCPConnectionError, MCPCallError, SerenaToolError):
             return False
 
     async def call_tool(
