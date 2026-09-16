@@ -183,6 +183,7 @@ After upgrading from 0.1.2, an existing live Serena process is reused. The first
 - a global port-allocation lock prevents simultaneous projects from choosing the same local port until Serena owns its listening socket; MCP/LSP initialization then continues without blocking other projects
 - stale PID/state is replaced automatically
 - Windows PID liveness uses Win32 process handles; it does not use `os.kill(pid, 0)`
+- Linux process identity uses `/proc` boot/start-time metadata; on macOS and other POSIX systems without `/proc`, identity falls back to `ps` start-time and command data, so stale-PID ownership checks are weaker and process-lifecycle protection should be treated as best-effort
 - mismatched/corrupt state is removed without killing an unrelated PID
 
 ## Compatibility boundary
