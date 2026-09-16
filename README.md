@@ -42,22 +42,9 @@ python -m venv .venv
 
 Both `serena-cli` and `serena-skill` are installed as aliases.
 
-## Install the OpenCode skills
+## OpenCode skills
 
-Run from a project directory:
-
-```powershell
-serena-cli skill install
-```
-
-This creates:
-
-```text
-.opencode/skills/serena-read/SKILL.md
-.opencode/skills/serena-edit/SKILL.md
-```
-
-Use `--force` to update an existing copy.
+The OpenCode skills are maintained separately under the repository-level `skills/` directory. Install them with the npx-based skill workflow rather than through this Python CLI.
 
 ## Examples
 

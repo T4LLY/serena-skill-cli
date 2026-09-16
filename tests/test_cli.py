@@ -59,6 +59,17 @@ def test_cli_argument_errors_are_json(capsys):
     assert "server_command" in error["error"]
 
 
+def test_removed_skill_command_is_rejected_as_usage_error(capsys):
+    rc = main(["skill", "install"])
+
+    captured = capsys.readouterr()
+    assert rc == 2
+    assert captured.out == ""
+    error = json.loads(captured.err)
+    assert error["error_type"] == "CLIUsageError"
+    assert "invalid choice: 'skill'" in error["error"]
+
+
 @pytest.mark.parametrize(
     ("argv", "expected"),
     [

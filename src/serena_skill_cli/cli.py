@@ -11,7 +11,6 @@ from . import __version__
 from .output import render
 from .project import resolve_project
 from .service import SerenaService
-from .skills import install_skills
 from .tools import (
     declaration_args,
     diagnostics_args,
@@ -139,10 +138,6 @@ def build_parser() -> argparse.ArgumentParser:
     p = servers.add_parser("logs")
     p.add_argument("--lines", type=int, default=80)
 
-    skill = sub.add_parser("skill", help="Install bundled OpenCode skills into the project.")
-    skills = skill.add_subparsers(dest="skill_command", required=True)
-    p = skills.add_parser("install")
-    p.add_argument("--force", action="store_true")
     return parser
 
 
@@ -155,10 +150,6 @@ async def _run_async(ns) -> object:
         startup_timeout=ns.startup_timeout,
         serena_command=ns.serena_command,
     )
-
-    if ns.command == "skill":
-        installed = install_skills(project, force=ns.force)
-        return [str(p) for p in installed]
 
     if ns.command == "server":
         if ns.server_command == "status":
