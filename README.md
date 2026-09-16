@@ -157,7 +157,7 @@ Subsequent semantic calls use the warm path:
 state/PID check -> one localhost HTTP POST -> tools/call -> result
 ```
 
-The warm path does not create a new `ClientSession`, does not run `initialize`, and does not call `tools/list`. It uses Python's standard-library HTTP client, so there is no resident bridge process and no extra HTTP-client dependency.
+The warm path does not create a new `ClientSession`, does not run `initialize`, and does not call `tools/list`. It uses an async `httpx` transport with `httpx-sse` for SSE responses, with no resident bridge process.
 
 If Serena returns HTTP 404 for an expired/unknown MCP session, the CLI re-initializes only the MCP session while keeping the Serena/LSP process alive, then retries once. This retry is safe for edit tools because Serena rejects an unknown session before dispatching the request. Ambiguous in-flight edit failures are still never retried automatically.
 

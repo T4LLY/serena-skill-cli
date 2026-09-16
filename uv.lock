@@ -675,6 +675,8 @@ name = "serena-skill-cli"
 version = "0.1.4"
 source = { editable = "." }
 dependencies = [
+    { name = "httpx" },
+    { name = "httpx-sse" },
     { name = "mcp" },
 ]
 
@@ -686,6 +688,8 @@ dev = [
 
 [package.metadata]
 requires-dist = [
+    { name = "httpx", specifier = ">=0.27.1,<1.0.0" },
+    { name = "httpx-sse", specifier = ">=0.4,<0.5" },
     { name = "mcp", specifier = "==1.28.1" },
     { name = "pytest", marker = "extra == 'dev'", specifier = ">=8.4,<9" },
     { name = "pytest-asyncio", marker = "extra == 'dev'", specifier = ">=1.1,<2" },

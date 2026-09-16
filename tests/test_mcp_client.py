@@ -1,11 +1,8 @@
 from dataclasses import dataclass
 import asyncio
-import json
-import time
 
 import pytest
 
-import serena_skill_cli.mcp_client as mcp_client_module
 from serena_skill_cli.errors import MCPConnectionError, MCPSessionExpiredError, SerenaToolError
 from serena_skill_cli.mcp_client import MCPClient, _MAX_ERROR_FALLBACK_LENGTH, _normalize_result
 
@@ -98,149 +95,6 @@ async def test_initialize_session_keeps_server_session_alive(monkeypatch):
     }
 
 
-class FakeHTTPResponse:
-    def __init__(self, status: int, content_type: str, body: bytes = b"", lines: list[bytes] | None = None):
-        self.status = status
-        self._content_type = content_type
-        self._body = body
-        self._lines = list(lines or [])
-
-    def getheader(self, name: str, default=None):
-        if name.lower() == "content-type":
-            return self._content_type
-        return default
-
-    def read(self):
-        return self._body
-
-    def readline(self):
-        if not self._lines:
-            return b""
-        return self._lines.pop(0)
-
-
-class RecordingConnection:
-    response_factory = None
-    instances = []
-
-    def __init__(self, host, port, timeout):
-        self.host = host
-        self.port = port
-        self.timeout = timeout
-        self.method = None
-        self.target = None
-        self.body = None
-        self.headers = None
-        self.connected = False
-        self.closed = False
-        type(self).instances.append(self)
-
-    def connect(self):
-        self.connected = True
-
-    def request(self, method, target, body, headers):
-        self.method = method
-        self.target = target
-        self.body = body
-        self.headers = headers
-
-    def getresponse(self):
-        assert self.response_factory is not None
-        return type(self).response_factory(self)
-
-    def close(self):
-        self.closed = True
-
-
-@pytest.fixture(autouse=True)
-def reset_recording_connection():
-    RecordingConnection.instances = []
-    RecordingConnection.response_factory = None
-
-
-@pytest.mark.asyncio
-async def test_cached_call_is_one_direct_http_post_with_session_headers(monkeypatch):
-    def response_factory(connection):
-        request = json.loads(connection.body)
-        result = {
-            "jsonrpc": "2.0",
-            "id": request["id"],
-            "result": {"content": [{"type": "text", "text": "[]"}], "isError": False},
-        }
-        return FakeHTTPResponse(200, "application/json", json.dumps(result).encode())
-
-    RecordingConnection.response_factory = response_factory
-    monkeypatch.setattr(mcp_client_module, "HTTPConnection", RecordingConnection)
-
-    result = await MCPClient(timeout=2).call_tool(
-        "http://127.0.0.1:19400/mcp",
-        "find_symbol",
-        {"name_path_pattern": "Foo"},
-        session_id="cached-session",
-        protocol_version="2025-06-18",
-    )
-
-    assert result == []
-    assert len(RecordingConnection.instances) == 1
-    connection = RecordingConnection.instances[0]
-    request = json.loads(connection.body)
-    assert connection.method == "POST"
-    assert connection.target == "/mcp"
-    assert connection.headers["Mcp-Session-Id"] == "cached-session"
-    assert connection.headers["MCP-Protocol-Version"] == "2025-06-18"
-    assert request["method"] == "tools/call"
-    assert request["params"] == {"name": "find_symbol", "arguments": {"name_path_pattern": "Foo"}}
-    assert connection.closed is True
-
-
-@pytest.mark.asyncio
-async def test_cached_call_parses_sse_response(monkeypatch):
-    def response_factory(connection):
-        request_id = json.loads(connection.body)["id"]
-        payload = json.dumps(
-            {
-                "jsonrpc": "2.0",
-                "id": request_id,
-                "result": {"content": [{"type": "text", "text": '{"ok":true}'}]},
-            }
-        )
-        return FakeHTTPResponse(
-            200,
-            "text/event-stream; charset=utf-8",
-            lines=[b"event: message\n", f"data: {payload}\n".encode(), b"\n"],
-        )
-
-    RecordingConnection.response_factory = response_factory
-    monkeypatch.setattr(mcp_client_module, "HTTPConnection", RecordingConnection)
-
-    result = await MCPClient(timeout=2).call_tool(
-        "http://127.0.0.1:19400/mcp",
-        "find_symbol",
-        {},
-        session_id="cached-session",
-        protocol_version="2025-06-18",
-    )
-    assert result == {"ok": True}
-
-
-@pytest.mark.asyncio
-async def test_cached_session_404_is_explicitly_recoverable(monkeypatch):
-    RecordingConnection.response_factory = lambda _connection: FakeHTTPResponse(
-        404,
-        "application/json",
-        b'{"jsonrpc":"2.0","id":"server-error","error":{"code":-32600,"message":"Session not found"}}',
-    )
-    monkeypatch.setattr(mcp_client_module, "HTTPConnection", RecordingConnection)
-
-    with pytest.raises(MCPSessionExpiredError):
-        await MCPClient(timeout=2).call_tool(
-            "http://127.0.0.1:19400/mcp",
-            "find_symbol",
-            {},
-            session_id="expired",
-            protocol_version="2025-06-18",
-        )
-
 
 @pytest.mark.asyncio
 async def test_cached_call_forwards_explicit_timeout(monkeypatch):
@@ -267,15 +121,14 @@ async def test_cached_call_forwards_explicit_timeout(monkeypatch):
 
 @pytest.mark.asyncio
 async def test_is_ready_propagates_expired_cached_session(monkeypatch):
-    RecordingConnection.response_factory = lambda _connection: FakeHTTPResponse(
-        404,
-        "application/json",
-        b'{"jsonrpc":"2.0","id":"server-error","error":{"code":-32600,"message":"Session not found"}}',
-    )
-    monkeypatch.setattr(mcp_client_module, "HTTPConnection", RecordingConnection)
+    client = MCPClient(timeout=2)
 
+    async def expired(*_args, **_kwargs):
+        raise MCPSessionExpiredError("expired")
+
+    monkeypatch.setattr(client, "_cached_request", expired)
     with pytest.raises(MCPSessionExpiredError):
-        await MCPClient(timeout=2).is_ready(
+        await client.is_ready(
             "http://127.0.0.1:19400/mcp",
             session_id="expired",
             protocol_version="2025-06-18",
@@ -283,26 +136,31 @@ async def test_is_ready_propagates_expired_cached_session(monkeypatch):
 
 
 @pytest.mark.asyncio
-async def test_cached_list_tools_uses_direct_request(monkeypatch):
-    def response_factory(connection):
-        request = json.loads(connection.body)
-        payload = {
-            "jsonrpc": "2.0",
-            "id": request["id"],
-            "result": {"tools": [{"name": "find_symbol"}, {"name": "get_symbols_overview"}]},
-        }
-        return FakeHTTPResponse(200, "application/json", json.dumps(payload).encode())
+async def test_cached_list_tools_uses_cached_request(monkeypatch):
+    client = MCPClient(timeout=2)
+    observed = {}
 
-    RecordingConnection.response_factory = response_factory
-    monkeypatch.setattr(mcp_client_module, "HTTPConnection", RecordingConnection)
+    async def cached_request(url, session_id, protocol_version, method, params, *, timeout=None):
+        observed.update(
+            url=url,
+            session_id=session_id,
+            protocol_version=protocol_version,
+            method=method,
+            params=params,
+            timeout=timeout,
+        )
+        return {"tools": [{"name": "find_symbol"}, {"name": "get_symbols_overview"}]}
 
-    tools = await MCPClient(timeout=2).list_tools(
+    monkeypatch.setattr(client, "_cached_request", cached_request)
+
+    tools = await client.list_tools(
         "http://127.0.0.1:19400/mcp",
         session_id="cached",
         protocol_version="2025-06-18",
     )
     assert tools == ["find_symbol", "get_symbols_overview"]
-    assert json.loads(RecordingConnection.instances[0].body)["method"] == "tools/list"
+    assert observed["method"] == "tools/list"
+    assert observed["params"] == {}
 
 
 @pytest.mark.asyncio
@@ -453,27 +311,34 @@ async def test_fallback_call_tool_does_not_list_tools_first(monkeypatch):
 
 
 @pytest.mark.asyncio
-async def test_cached_request_does_not_block_event_loop(monkeypatch):
+async def test_cached_request_delegates_to_transport(monkeypatch):
     client = MCPClient(timeout=1)
-    order = []
+    observed = {}
 
-    def slow_request(*_args, **_kwargs):
-        time.sleep(0.05)
-        order.append("request")
-        return {}
+    async def request(url, session_id, protocol_version, method, params, *, timeout):
+        observed.update(
+            url=url,
+            session_id=session_id,
+            protocol_version=protocol_version,
+            method=method,
+            params=params,
+            timeout=timeout,
+        )
+        return {"ok": True}
 
-    async def ticker():
-        await asyncio.sleep(0.005)
-        order.append("tick")
-
-    monkeypatch.setattr(client, "_direct_request_sync", slow_request)
-
-    await asyncio.gather(
-        client._cached_request("http://127.0.0.1:19400/mcp", "session", "2025-06-18", "tools/list", {}),
-        ticker(),
+    monkeypatch.setattr(client._cached_transport, "request", request)
+    result = await client._cached_request(
+        "http://127.0.0.1:19400/mcp",
+        "session",
+        "2025-06-18",
+        "tools/list",
+        {},
+        timeout=0.5,
     )
 
-    assert order == ["tick", "request"]
+    assert result == {"ok": True}
+    assert observed["timeout"] == 0.5
+    assert observed["method"] == "tools/list"
 
 
 @pytest.mark.asyncio
@@ -511,10 +376,14 @@ async def test_initialize_timeout_terminates_acquired_session(monkeypatch):
 
     client = MCPClient(timeout=0.01)
     terminated = []
+
+    async def terminate(url, session_id, *, timeout):
+        terminated.append((url, session_id, timeout))
+
     monkeypatch.setattr(
-        client,
-        "_terminate_session_sync",
-        lambda url, session_id, *, timeout: terminated.append((url, session_id, timeout)),
+        client._cached_transport,
+        "terminate_session",
+        terminate,
     )
 
     with pytest.raises(MCPConnectionError, match="initialization timed out"):
