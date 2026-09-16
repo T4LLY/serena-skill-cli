@@ -106,14 +106,14 @@ and explicitly disables dashboard/browser/gui-log startup for the background ins
 
 ### Language backend
 
-By default the CLI does not pass a backend override, so Serena's project/global `language_backend` configuration remains authoritative. To select one backend for this managed server explicitly, use the same values as Serena:
+By default the CLI does not pass a backend override, so Serena's project/global `language_backend` configuration remains authoritative. To pass Serena a per-instance backend selection, use the same values as Serena:
 
 ```powershell
 serena-cli --language-backend LSP server start
 serena-cli --language-backend JetBrains server start
 ```
 
-The selected/effective backend is persisted with the server state. An explicit backend change invalidates the old managed server instead of reusing a process started for another backend. If no override is given and an older/config-driven state has no backend recorded yet, the first high-level semantic call discovers it from Serena's advertised tool set and caches the result. Because Serena fixes the backend at server startup, restart the managed server after changing Serena's project/global backend configuration.
+Serena's project-level `language_backend` can still take precedence over the per-instance value at startup. The CLI therefore persists the requested override separately from the effective backend advertised by the running server. Changing the requested override invalidates a server started with another override, while high-level semantic calls discover and cache the effective backend from Serena's tool set before choosing backend-specific tool names. Because Serena fixes the backend at server startup, restart the managed server after changing Serena's project/global backend configuration.
 
 High-level symbol/edit wrappers translate Serena's backend-specific replacement tools where their contracts are equivalent. JetBrains does not expose equivalents for every LSP-only option: `--include-kind`, `--exclude-kind`, and `--substring` on `symbol find`, some `implementations`/`declaration` options, and `symbol diagnostics` fail explicitly rather than silently changing semantics. For JetBrains inspections, enable Serena's optional `jet_brains_run_inspections` tool and use the raw `tool call` escape hatch.
 
@@ -171,7 +171,7 @@ Subsequent semantic calls use the warm path:
 state/PID check -> one localhost HTTP POST -> tools/call -> result
 ```
 
-The normal warm path does not create a new `ClientSession`, does not run `initialize`, and does not call `tools/list`. It uses an async `httpx` transport with `httpx-sse` for SSE responses, with no resident bridge process. When the backend is left to Serena configuration and has not yet been recorded in state, the first high-level wrapper call performs one `tools/list` read to identify LSP versus JetBrains; later calls return to the one-POST warm path.
+The normal warm path does not create a new `ClientSession`, does not run `initialize`, and does not call `tools/list`. It uses an async `httpx` transport with `httpx-sse` for SSE responses, with no resident bridge process. When the effective backend has not yet been recorded for the exact running server, the first high-level wrapper call performs one `tools/list` read to identify LSP versus JetBrains; later calls return to the one-POST warm path.
 
 If Serena returns HTTP 404 for an expired/unknown MCP session, the CLI re-initializes only the MCP session while keeping the Serena/LSP process alive, then retries once. This retry is safe for edit tools because Serena rejects an unknown session before dispatching the request. Ambiguous in-flight edit failures are still never retried automatically.
 
@@ -208,7 +208,7 @@ The wrapper depends only on:
 - Streamable HTTP MCP
 - the named Serena LSP/JetBrains tools and their public MCP arguments
 
-It does not import Serena's internal Python modules. Once the backend is explicit or cached, high-level calls go directly to the backend-specific Serena tool without an extra `list_tools` round trip. Use `serena-cli tool list` when diagnosing tools disabled by the active Serena context/modes.
+It does not import Serena's internal Python modules. Once the effective backend is cached for the running server, high-level calls go directly to the backend-specific Serena tool without an extra `list_tools` round trip. Use `serena-cli tool list` when diagnosing tools disabled by the active Serena context/modes.
 
 ## License
 

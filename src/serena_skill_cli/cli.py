@@ -48,7 +48,10 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument(
         "--language-backend",
         choices=LANGUAGE_BACKENDS,
-        help="Override Serena language backend. Omit to use Serena project/global configuration.",
+        help=(
+            "Pass a per-instance backend selection to Serena. "
+            "A project-level language_backend may still take precedence."
+        ),
     )
     parser.add_argument("--timeout", type=float, default=30.0, help="Timeout for one MCP operation.")
     parser.add_argument("--startup-timeout", type=float, default=120.0, help="Timeout for initial Serena/LSP startup.")
@@ -165,12 +168,12 @@ async def _run_async(ns) -> object:
             await asyncio.to_thread(service.stop)
             return {"stopped": True}
         if ns.server_command == "restart":
-            state = await service.restart()
-            return {"pid": state.pid, "url": state.url, "language_backend": state.language_backend}
+            state, language_backend = await service._server_lifecycle(restart=True)
+            return {"pid": state.pid, "url": state.url, "language_backend": language_backend}
         if ns.server_command == "logs":
             return service.log_tail(ns.lines)
-        state = await service.ensure_server()
-        return {"pid": state.pid, "url": state.url, "language_backend": state.language_backend}
+        state, language_backend = await service._server_lifecycle()
+        return {"pid": state.pid, "url": state.url, "language_backend": language_backend}
 
     if ns.command in {"symbol", "edit"}:
         tool, arguments = ns.mapper(ns)

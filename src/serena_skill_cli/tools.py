@@ -114,7 +114,9 @@ def infer_language_backend(tool_names: list[str]) -> str:
         return "LSP"
     raise ValueError(
         "Could not infer Serena language backend from the advertised tools; "
-        "pass --language-backend LSP or --language-backend JetBrains explicitly"
+        "the effective backend follows Serena's advertised tools. Check "
+        "`serena-cli server status`, `serena-cli tool list`, and Serena project/global "
+        "`language_backend` configuration"
     )
 
 

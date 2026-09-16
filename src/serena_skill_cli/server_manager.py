@@ -11,7 +11,7 @@ from .locking import FileLock
 from .paths import ProjectPaths
 from .ports import allocate_port, is_listening
 from .process import process_alive, process_identity, spawn_server, stop_process
-from .state import ServerState, remove_state
+from .state import CURRENT_STATE_VERSION, SUPPORTED_STATE_VERSIONS, ServerState, remove_state
 
 
 @dataclass(frozen=True)
@@ -74,9 +74,18 @@ class ServerManager:
             return False
 
     def state_matches(self, state: ServerState) -> bool:
-        if state.version not in {1, 2, 3} or not self.same_project(state) or state.context != self.context:
+        if (
+            state.version not in SUPPORTED_STATE_VERSIONS
+            or not self.same_project(state)
+            or state.context != self.context
+        ):
             return False
-        return not (self.language_backend is not None and state.language_backend != self.language_backend)
+        # Before state v4, language_backend mixed the requested override with
+        # the backend Serena actually exposed. Restart once rather than reuse
+        # an ambiguous legacy server for an explicit override.
+        return self.language_backend is None or (
+            state.version >= CURRENT_STATE_VERSION and state.language_backend_override == self.language_backend
+        )
 
     def inspect(self) -> ServerInspection:
         state = self.load_state()
@@ -158,7 +167,8 @@ class ServerManager:
                     context=self.context,
                     started_at=time.time(),
                     process_identity=identity,
-                    language_backend=self.language_backend,
+                    language_backend=None,
+                    language_backend_override=self.language_backend,
                 )
                 state.save(self.paths.state_file)
                 deadline = time.monotonic() + self.startup_timeout

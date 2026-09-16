@@ -166,5 +166,12 @@ def test_backend_inference_uses_advertised_replacement_tools():
 
     assert infer_language_backend(["jet_brains_find_symbol", "replace_symbol_body"]) == "JetBrains"
     assert infer_language_backend(["find_symbol", "replace_symbol_body"]) == "LSP"
-    with pytest.raises(ValueError, match="Could not infer"):
+    with pytest.raises(ValueError) as exc_info:
         infer_language_backend(["replace_symbol_body"])
+
+    message = str(exc_info.value)
+    assert "the effective backend follows Serena's advertised tools" in message
+    assert "`serena-cli server status`" in message
+    assert "`serena-cli tool list`" in message
+    assert "Serena project/global `language_backend` configuration" in message
+    assert "--language-backend" not in message

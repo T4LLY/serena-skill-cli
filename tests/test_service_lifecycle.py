@@ -273,12 +273,122 @@ async def test_start_rejects_foreign_listener_when_child_loses_bind_race(tmp_pat
     assert not service.paths.state_file.exists()
 
 
-def test_explicit_backend_does_not_reuse_state_for_another_backend(tmp_path: Path, monkeypatch):
+@pytest.mark.asyncio
+async def test_start_rolls_back_only_new_server_when_backend_inference_fails(tmp_path: Path, monkeypatch):
+    monkeypatch.setenv("SERENA_SKILL_STATE_DIR", str(tmp_path / "state"))
+    project = tmp_path / "repo-backend-inference-start"
+    project.mkdir()
+    service = SerenaService(project)
+    service.client = FakeClient(tool_names=["unknown_tool"])
+    stopped = []
+
+    class FakeProc:
+        pid = 456
+
+        def poll(self):
+            return None
+
+    monkeypatch.setattr(server_manager_module, "allocate_port", lambda _project: 19400)
+    monkeypatch.setattr(server_manager_module, "spawn_server", lambda *_args, **_kwargs: FakeProc())
+    monkeypatch.setattr(server_manager_module, "process_identity", lambda _pid: "proc-456")
+    monkeypatch.setattr(server_manager_module, "is_listening", lambda _port: True)
+    monkeypatch.setattr(server_manager_module, "stop_process", lambda *args, **kwargs: stopped.append((args, kwargs)))
+
+    with pytest.raises(ValueError, match="Could not infer Serena language backend"):
+        await service._server_lifecycle()
+
+    assert stopped == [((456,), {"expected_identity": "proc-456"})]
+    assert not service.paths.state_file.exists()
+
+
+@pytest.mark.asyncio
+async def test_restart_keeps_healthy_server_when_backend_inference_fails(tmp_path: Path, monkeypatch):
+    monkeypatch.setenv("SERENA_SKILL_STATE_DIR", str(tmp_path / "state"))
+    project = tmp_path / "repo-backend-inference-restart"
+    project.mkdir()
+    service = SerenaService(project)
+    service.client = FakeClient(tool_names=["unknown_tool"])
+    stopped = []
+
+    class FakeProc:
+        pid = 456
+
+        def poll(self):
+            return None
+
+    monkeypatch.setattr(server_manager_module, "allocate_port", lambda _project: 19400)
+    monkeypatch.setattr(server_manager_module, "spawn_server", lambda *_args, **_kwargs: FakeProc())
+    monkeypatch.setattr(server_manager_module, "process_identity", lambda _pid: "proc-456")
+    monkeypatch.setattr(server_manager_module, "is_listening", lambda _port: True)
+    monkeypatch.setattr(server_manager_module, "stop_process", lambda *args, **kwargs: stopped.append((args, kwargs)))
+
+    with pytest.raises(ValueError, match="Could not infer Serena language backend"):
+        await service.restart()
+
+    persisted = ServerState.load(service.paths.state_file)
+    assert stopped == []
+    assert persisted is not None
+    assert persisted.pid == 456
+
+
+@pytest.mark.asyncio
+async def test_backend_inference_failure_does_not_stop_existing_server(tmp_path: Path, monkeypatch):
+    monkeypatch.setenv("SERENA_SKILL_STATE_DIR", str(tmp_path / "state"))
+    project = tmp_path / "repo-backend-inference-existing"
+    project.mkdir()
+    service = SerenaService(project)
+    service.client = FakeClient(tool_names=["unknown_tool"])
+    state = cached_state(project, language_backend=None)
+    state.save(service.paths.state_file)
+    stopped = []
+    monkeypatch.setattr(server_manager_module, "process_alive", lambda pid: pid == 123)
+    monkeypatch.setattr(server_manager_module, "process_identity", lambda pid: "proc-123" if pid == 123 else None)
+    monkeypatch.setattr(server_manager_module, "stop_process", lambda *args, **kwargs: stopped.append((args, kwargs)))
+
+    with pytest.raises(ValueError, match="Could not infer Serena language backend"):
+        await service._server_lifecycle()
+
+    assert stopped == []
+    assert ServerState.load(service.paths.state_file) == state
+
+
+def test_explicit_backend_reuses_state_started_with_same_override_when_effective_backend_differs(
+    tmp_path: Path, monkeypatch
+):
+    monkeypatch.setenv("SERENA_SKILL_STATE_DIR", str(tmp_path / "state"))
+    project = tmp_path / "repo-backend-project-override"
+    project.mkdir()
+    service = SerenaService(project, language_backend="JetBrains")
+    state = cached_state(
+        project,
+        language_backend="LSP",
+        language_backend_override="JetBrains",
+    )
+
+    assert service.server_manager.state_matches(state) is True
+
+
+def test_explicit_backend_does_not_reuse_state_started_with_another_override(tmp_path: Path, monkeypatch):
     monkeypatch.setenv("SERENA_SKILL_STATE_DIR", str(tmp_path / "state"))
     project = tmp_path / "repo-backend-mismatch"
     project.mkdir()
     service = SerenaService(project, language_backend="JetBrains")
-    state = cached_state(project, language_backend="LSP")
+    state = cached_state(
+        project,
+        language_backend="JetBrains",
+        language_backend_override="LSP",
+    )
+
+    assert service.server_manager.state_matches(state) is False
+
+
+def test_explicit_backend_does_not_reuse_ambiguous_v3_state(tmp_path: Path, monkeypatch):
+    monkeypatch.setenv("SERENA_SKILL_STATE_DIR", str(tmp_path / "state"))
+    project = tmp_path / "repo-backend-v3"
+    project.mkdir()
+    service = SerenaService(project, language_backend="JetBrains")
+    state = cached_state(project, language_backend="JetBrains")
+    state = ServerState(**{**state.__dict__, "version": 3})
 
     assert service.server_manager.state_matches(state) is False
 

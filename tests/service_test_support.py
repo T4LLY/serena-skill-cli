@@ -42,6 +42,7 @@ def cached_state(
     pid: int = 123,
     session: str = "session-old",
     language_backend: str | None = "LSP",
+    language_backend_override: str | None = None,
 ) -> ServerState:
     return ServerState(
         project=str(project.resolve()),
@@ -54,4 +55,5 @@ def cached_state(
         mcp_session_id=session,
         mcp_protocol_version="2025-06-18",
         language_backend=language_backend,
+        language_backend_override=language_backend_override,
     )

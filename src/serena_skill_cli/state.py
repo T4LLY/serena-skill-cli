@@ -6,6 +6,9 @@ import time
 from dataclasses import asdict, dataclass
 from pathlib import Path
 
+CURRENT_STATE_VERSION = 4
+SUPPORTED_STATE_VERSIONS = frozenset({1, 2, 3, CURRENT_STATE_VERSION})
+
 
 @dataclass(frozen=True)
 class ServerState:
@@ -19,7 +22,8 @@ class ServerState:
     mcp_session_id: str | None = None
     mcp_protocol_version: str | None = None
     language_backend: str | None = None
-    version: int = 3
+    language_backend_override: str | None = None
+    version: int = CURRENT_STATE_VERSION
 
     @property
     def has_cached_session(self) -> bool:
@@ -57,6 +61,13 @@ class ServerState:
             and (
                 state.language_backend is None
                 or (type(state.language_backend) is str and state.language_backend in {"LSP", "JetBrains"})
+            )
+            and (
+                state.language_backend_override is None
+                or (
+                    type(state.language_backend_override) is str
+                    and state.language_backend_override in {"LSP", "JetBrains"}
+                )
             )
             and type(state.version) is int
         ):
