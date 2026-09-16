@@ -1,13 +1,13 @@
 from pathlib import Path
 
 import pytest
+from service_test_support import FakeClient, cached_state
 
 import serena_skill_cli.server_manager as server_manager_module
+from serena_skill_cli.errors import ServerStartError
 from serena_skill_cli.mcp_client import MCPSessionInfo
 from serena_skill_cli.service import SerenaService
 from serena_skill_cli.state import ServerState
-
-from service_test_support import FakeClient, cached_state
 
 
 def test_mismatched_state_never_kills_foreign_pid(tmp_path: Path, monkeypatch):
@@ -199,3 +199,37 @@ async def test_async_state_discard_runs_process_shutdown_in_a_thread(tmp_path: P
 
     assert calls[0] == (stop, (123,), {"expected_identity": "proc-123"})
     assert calls[1] == "stop"
+
+
+@pytest.mark.asyncio
+async def test_start_rejects_foreign_listener_when_child_loses_bind_race(tmp_path: Path, monkeypatch):
+    monkeypatch.setenv("SERENA_SKILL_STATE_DIR", str(tmp_path / "state"))
+    project = tmp_path / "repo-port-race"
+    project.mkdir()
+    service = SerenaService(project)
+    client = FakeClient()
+    service.client = client
+    stopped = []
+
+    class LosingProc:
+        pid = 789
+
+        def __init__(self):
+            self.polls = 0
+
+        def poll(self):
+            self.polls += 1
+            return None if self.polls == 1 else 1
+
+    proc = LosingProc()
+    monkeypatch.setattr(server_manager_module, "allocate_port", lambda _project: 19400)
+    monkeypatch.setattr(server_manager_module, "spawn_server", lambda *_args, **_kwargs: proc)
+    monkeypatch.setattr(server_manager_module, "process_identity", lambda _pid: "proc-789")
+    monkeypatch.setattr(server_manager_module, "is_listening", lambda _port: True)
+    monkeypatch.setattr(server_manager_module, "stop_process", lambda *args, **kwargs: stopped.append((args, kwargs)))
+
+    with pytest.raises(ServerStartError):
+        await service.ensure_server()
+
+    assert client.initialize_calls == 0
+    assert not service.paths.state_file.exists()

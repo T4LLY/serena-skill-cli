@@ -95,43 +95,45 @@ class CachedMCPTransport:
         }
 
         try:
-            async with self._client_factory(timeout=timeout, trust_env=False) as client:
-                async with client.stream("POST", url, content=body, headers=headers) as response:
-                    if response.status_code == 404:
-                        await response.aread()
-                        raise MCPSessionExpiredError(f"Cached MCP session expired for {url}")
-                    if response.status_code >= 400:
-                        raw = await response.aread()
-                        text = raw.decode("utf-8", errors="replace")
-                        raise MCPCallError(f"MCP HTTP {response.status_code} for {url}: {text[:500]}")
-
-                    content_type = response.headers.get("content-type", "").split(";", 1)[0].strip().lower()
-                    if content_type == "application/json":
-                        raw = await response.aread()
-                        try:
-                            parsed = json.loads(raw)
-                        except json.JSONDecodeError as exc:
-                            raise MCPCallError(f"Invalid JSON MCP response: {raw[:200]!r}") from exc
-                        result = _jsonrpc_result(parsed, request_id)
-                        if result is _MISSING:
-                            raise MCPCallError("MCP JSON response did not match the request ID")
-                        return result
-                    if content_type == "text/event-stream":
-                        event_source = EventSource(response)
-                        async for sse in event_source.aiter_sse():
-                            if not sse.data:
-                                continue
-                            try:
-                                parsed = json.loads(sse.data)
-                            except json.JSONDecodeError as exc:
-                                raise MCPCallError(f"Invalid JSON in MCP SSE response: {sse.data[:200]!r}") from exc
-                            result = _jsonrpc_result(parsed, request_id)
-                            if result is not _MISSING:
-                                return result
-                        raise MCPCallError("MCP SSE stream ended before the matching JSON-RPC response arrived")
-
+            async with (
+                self._client_factory(timeout=timeout, trust_env=False) as client,
+                client.stream("POST", url, content=body, headers=headers) as response,
+            ):
+                if response.status_code == 404:
+                    await response.aread()
+                    raise MCPSessionExpiredError(f"Cached MCP session expired for {url}")
+                if response.status_code >= 400:
                     raw = await response.aread()
-                    raise MCPCallError(f"Unexpected MCP content type {content_type!r} for {url}: {raw[:200]!r}")
+                    text = raw.decode("utf-8", errors="replace")
+                    raise MCPCallError(f"MCP HTTP {response.status_code} for {url}: {text[:500]}")
+
+                content_type = response.headers.get("content-type", "").split(";", 1)[0].strip().lower()
+                if content_type == "application/json":
+                    raw = await response.aread()
+                    try:
+                        parsed = json.loads(raw)
+                    except json.JSONDecodeError as exc:
+                        raise MCPCallError(f"Invalid JSON MCP response: {raw[:200]!r}") from exc
+                    result = _jsonrpc_result(parsed, request_id)
+                    if result is _MISSING:
+                        raise MCPCallError("MCP JSON response did not match the request ID")
+                    return result
+                if content_type == "text/event-stream":
+                    event_source = EventSource(response)
+                    async for sse in event_source.aiter_sse():
+                        if not sse.data:
+                            continue
+                        try:
+                            parsed = json.loads(sse.data)
+                        except json.JSONDecodeError as exc:
+                            raise MCPCallError(f"Invalid JSON in MCP SSE response: {sse.data[:200]!r}") from exc
+                        result = _jsonrpc_result(parsed, request_id)
+                        if result is not _MISSING:
+                            return result
+                    raise MCPCallError("MCP SSE stream ended before the matching JSON-RPC response arrived")
+
+                raw = await response.aread()
+                raise MCPCallError(f"Unexpected MCP content type {content_type!r} for {url}: {raw[:200]!r}")
         except (MCPSessionExpiredError, SerenaToolError, MCPCallError):
             raise
         except (httpx.ConnectError, httpx.ConnectTimeout) as exc:

@@ -5,13 +5,22 @@ import asyncio
 import json
 import sys
 from pathlib import Path
+from typing import Never
 
 from . import __version__
 from .output import render
 from .project import resolve_project
 from .service import SerenaService
 from .skills import install_skills
-from .tools import declaration_args, diagnostics_args, edit_args, find_args, implementations_args, overview_args, refs_args
+from .tools import (
+    declaration_args,
+    diagnostics_args,
+    edit_args,
+    find_args,
+    implementations_args,
+    overview_args,
+    refs_args,
+)
 
 
 class CLIUsageError(Exception):
@@ -19,7 +28,7 @@ class CLIUsageError(Exception):
 
 
 class JSONArgumentParser(argparse.ArgumentParser):
-    def error(self, message: str) -> None:
+    def error(self, message: str) -> Never:
         raise CLIUsageError(message)
 
 
@@ -30,7 +39,9 @@ def _common_symbol_filters(parser: argparse.ArgumentParser) -> None:
 
 
 def build_parser() -> argparse.ArgumentParser:
-    parser = JSONArgumentParser(prog="serena-cli", description="Token-light CLI facade over a project-local Serena MCP server.")
+    parser = JSONArgumentParser(
+        prog="serena-cli", description="Token-light CLI facade over a project-local Serena MCP server."
+    )
     parser.add_argument("--version", action="version", version=__version__)
     parser.add_argument("--project", help="Project root. Defaults to nearest .serena/project.yml or .git ancestor.")
     parser.add_argument("--context", default="ide", help="Serena context passed to start-mcp-server.")
@@ -196,8 +207,13 @@ def main(argv: list[str] | None = None) -> int:
     except KeyboardInterrupt:
         print(render({"error": "Interrupted"}, pretty=getattr(ns, "pretty", False)), file=sys.stderr)
         return 130
-    except Exception as exc:
-        print(render({"error": str(exc), "error_type": type(exc).__name__}, pretty=getattr(ns, "pretty", False)), file=sys.stderr)
+    except BaseException as exc:
+        if not isinstance(exc, Exception):
+            raise
+        print(
+            render({"error": str(exc), "error_type": type(exc).__name__}, pretty=getattr(ns, "pretty", False)),
+            file=sys.stderr,
+        )
         return 1
 
 

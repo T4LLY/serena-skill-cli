@@ -32,7 +32,7 @@ class ProjectPaths:
     log_file: Path
 
     @classmethod
-    def for_project(cls, project: Path) -> "ProjectPaths":
+    def for_project(cls, project: Path) -> ProjectPaths:
         root = state_root()
         project_dir = root / "projects" / project_id(project)
         return cls(

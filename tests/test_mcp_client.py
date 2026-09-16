@@ -1,10 +1,10 @@
-from dataclasses import dataclass
 import asyncio
+from dataclasses import dataclass
 
 import pytest
 
 from serena_skill_cli.errors import MCPConnectionError, MCPSessionExpiredError, SerenaToolError
-from serena_skill_cli.mcp_client import MCPClient, _MAX_ERROR_FALLBACK_LENGTH, _normalize_result
+from serena_skill_cli.mcp_client import _MAX_ERROR_FALLBACK_LENGTH, MCPClient, _normalize_result
 
 
 @dataclass

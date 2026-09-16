@@ -25,7 +25,7 @@ class ServerState:
         return bool(self.mcp_session_id and self.mcp_protocol_version)
 
     @classmethod
-    def load(cls, path: Path) -> "ServerState | None":
+    def load(cls, path: Path) -> ServerState | None:
         for attempt in range(3):
             try:
                 text = path.read_text(encoding="utf-8")

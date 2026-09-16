@@ -5,7 +5,6 @@ import shutil
 from importlib.resources import files
 from pathlib import Path
 
-
 SKILLS = ("serena-read", "serena-edit")
 
 

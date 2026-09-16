@@ -144,6 +144,11 @@ class ServerManager:
                     if proc.poll() is not None:
                         break
                     if is_listening(port):
+                        # The availability probe cannot reserve a port for Serena.
+                        # Re-check the child after observing a listener so a process
+                        # that lost the bind race is not mistaken for that listener.
+                        if proc.poll() is not None:
+                            break
                         listening = True
                         return StartedServer(state, proc, identity, deadline)
                     await asyncio.sleep(0.15)

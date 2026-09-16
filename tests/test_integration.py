@@ -7,7 +7,6 @@ import pytest
 from serena_skill_cli.service import SerenaService
 from serena_skill_cli.state import ServerState
 
-
 pytestmark = pytest.mark.integration
 
 

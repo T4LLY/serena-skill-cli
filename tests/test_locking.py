@@ -1,4 +1,5 @@
 import asyncio
+import errno
 from pathlib import Path
 
 import pytest
@@ -30,3 +31,42 @@ async def test_async_lock_wait_does_not_block_event_loop(tmp_path: Path):
     release_holder.set()
     await asyncio.wait_for(waiter_acquired.wait(), timeout=0.5)
     await asyncio.gather(holder_task, waiter_task)
+
+
+def test_lock_retries_only_lock_contention(tmp_path: Path, monkeypatch):
+    lock = FileLock(tmp_path / "retry.lock", timeout=1.0, poll_interval=0.0)
+    attempts = 0
+
+    def acquire():
+        nonlocal attempts
+        attempts += 1
+        if attempts == 1:
+            raise OSError(errno.EACCES, "locked")
+
+    monkeypatch.setattr(lock, "_acquire", acquire)
+    monkeypatch.setattr(lock, "_release", lambda: None)
+
+    with lock:
+        pass
+
+    assert attempts == 2
+    assert lock._file is None
+
+
+def test_lock_propagates_non_contention_oserror_immediately(tmp_path: Path, monkeypatch):
+    lock = FileLock(tmp_path / "broken.lock", timeout=60.0, poll_interval=0.0)
+    attempts = 0
+
+    def acquire():
+        nonlocal attempts
+        attempts += 1
+        raise OSError(errno.EBADF, "bad file descriptor")
+
+    monkeypatch.setattr(lock, "_acquire", acquire)
+
+    with pytest.raises(OSError) as exc_info, lock:
+        pass
+
+    assert exc_info.value.errno == errno.EBADF
+    assert attempts == 1
+    assert lock._file is None

@@ -74,11 +74,13 @@ class MCPClient:
         async def run():
             operation_started = False
             try:
-                async with streamable_http_client(url) as (read_stream, write_stream, _get_session_id):
-                    async with ClientSession(read_stream, write_stream) as session:
-                        await session.initialize()
-                        operation_started = True
-                        return await operation(session)
+                async with (
+                    streamable_http_client(url) as (read_stream, write_stream, _get_session_id),
+                    ClientSession(read_stream, write_stream) as session,
+                ):
+                    await session.initialize()
+                    operation_started = True
+                    return await operation(session)
             except (SerenaToolError, asyncio.CancelledError):
                 raise
             except Exception as exc:
@@ -92,7 +94,7 @@ class MCPClient:
         limit = self.timeout if timeout is None else timeout
         try:
             return await asyncio.wait_for(run(), timeout=limit)
-        except asyncio.TimeoutError as exc:
+        except TimeoutError as exc:
             raise MCPCallError(
                 f"MCP operation timed out after {limit:g}s for {url}. "
                 "The tool result may be unknown; mutating calls are not retried automatically."
@@ -133,7 +135,7 @@ class MCPClient:
         limit = self.timeout if timeout is None else timeout
         try:
             return await asyncio.wait_for(run(), timeout=limit)
-        except asyncio.TimeoutError as exc:
+        except TimeoutError as exc:
             if acquired_session_id:
                 await self._cached_transport.terminate_session(
                     url,
@@ -141,7 +143,6 @@ class MCPClient:
                     timeout=min(1.0, self.health_timeout),
                 )
             raise MCPConnectionError(f"MCP initialization timed out after {limit:g}s for {url}") from exc
-
 
     async def _cached_request(
         self,
@@ -239,7 +240,9 @@ class MCPClient:
             return True
         except MCPSessionExpiredError:
             raise
-        except Exception:
+        except BaseException as exc:
+            if not isinstance(exc, Exception):
+                raise
             return False
 
     async def call_tool(

@@ -145,6 +145,15 @@ Unit tests do not require a running Serena server:
 uv run --extra dev pytest -q -m "not integration"
 ```
 
+Static checks used by CI:
+
+```powershell
+uvx ruff@0.16.7 check src tests
+uvx ty@0.0.81 check src
+```
+
+CI runs the unit suite on both Windows and Linux against Python 3.11 and 3.14.
+
 The integration test is opt-in and requires Serena:
 
 ```powershell

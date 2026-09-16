@@ -12,7 +12,6 @@ from .mcp_client import MCPClient, MCPSessionInfo
 from .server_manager import ServerManager
 from .state import ServerState
 
-
 T = TypeVar("T")
 Operation = Callable[[ServerState], Awaitable[T]]
 

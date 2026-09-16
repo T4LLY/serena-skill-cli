@@ -1,9 +1,17 @@
 from __future__ import annotations
 
 import asyncio
+import errno
 import os
 import time
 from pathlib import Path
+from typing import Self
+
+_LOCK_CONTENTION_ERRNOS = {errno.EACCES, errno.EAGAIN}
+
+
+def _is_lock_contention(exc: OSError) -> bool:
+    return exc.errno in _LOCK_CONTENTION_ERRNOS
 
 
 class FileLock:
@@ -28,30 +36,36 @@ class FileLock:
             self._file.close()
             self._file = None
 
-    def __enter__(self) -> "FileLock":
+    def __enter__(self) -> Self:
         self._open()
         deadline = time.monotonic() + self.timeout
         while True:
             try:
                 self._acquire()
                 return self
-            except OSError:
+            except OSError as exc:
+                if not _is_lock_contention(exc):
+                    self._close()
+                    raise
                 if time.monotonic() >= deadline:
                     self._close()
-                    raise TimeoutError(f"Timed out acquiring lock: {self.path}")
+                    raise TimeoutError(f"Timed out acquiring lock: {self.path}") from exc
                 time.sleep(self.poll_interval)
 
-    async def __aenter__(self) -> "FileLock":
+    async def __aenter__(self) -> Self:
         self._open()
         deadline = time.monotonic() + self.timeout
         while True:
             try:
                 self._acquire()
                 return self
-            except OSError:
+            except OSError as exc:
+                if not _is_lock_contention(exc):
+                    self._close()
+                    raise
                 if time.monotonic() >= deadline:
                     self._close()
-                    raise TimeoutError(f"Timed out acquiring lock: {self.path}")
+                    raise TimeoutError(f"Timed out acquiring lock: {self.path}") from exc
                 await asyncio.sleep(self.poll_interval)
 
     def _acquire(self) -> None:

@@ -5,6 +5,7 @@ import shlex
 import signal
 import subprocess
 import time
+from collections.abc import Callable
 from pathlib import Path
 
 
@@ -255,9 +256,15 @@ def _run_taskkill(pid: int, *, force: bool) -> None:
     )
 
 
+def _posix_killpg(pgid: int, sig: int) -> None:
+    attribute = "killpg"
+    killpg: Callable[[int, int], None] = getattr(os, attribute)
+    killpg(pgid, sig)
+
+
 def _posix_process_group_alive(pgid: int) -> bool:
     try:
-        os.killpg(pgid, 0)
+        _posix_killpg(pgid, 0)
     except OSError:
         return False
     return True
@@ -265,7 +272,7 @@ def _posix_process_group_alive(pgid: int) -> bool:
 
 def _signal_posix_process_group(pgid: int, sig: int) -> None:
     try:
-        os.killpg(pgid, sig)
+        _posix_killpg(pgid, sig)
     except ProcessLookupError:
         return
     except OSError:

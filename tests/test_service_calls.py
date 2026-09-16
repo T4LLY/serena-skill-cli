@@ -1,14 +1,13 @@
 from pathlib import Path
 
 import pytest
+from service_test_support import FakeClient, cached_state
 
 import serena_skill_cli.server_manager as server_manager_module
 import serena_skill_cli.service as service_module
 from serena_skill_cli.errors import MCPCallError
 from serena_skill_cli.service import SerenaService
 from serena_skill_cli.state import ServerState
-
-from service_test_support import FakeClient, cached_state
 
 
 @pytest.mark.asyncio
