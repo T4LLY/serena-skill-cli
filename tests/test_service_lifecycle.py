@@ -271,3 +271,23 @@ async def test_start_rejects_foreign_listener_when_child_loses_bind_race(tmp_pat
 
     assert client.initialize_calls == 0
     assert not service.paths.state_file.exists()
+
+
+def test_explicit_backend_does_not_reuse_state_for_another_backend(tmp_path: Path, monkeypatch):
+    monkeypatch.setenv("SERENA_SKILL_STATE_DIR", str(tmp_path / "state"))
+    project = tmp_path / "repo-backend-mismatch"
+    project.mkdir()
+    service = SerenaService(project, language_backend="JetBrains")
+    state = cached_state(project, language_backend="LSP")
+
+    assert service.server_manager.state_matches(state) is False
+
+
+def test_unspecified_backend_can_reuse_config_driven_state(tmp_path: Path, monkeypatch):
+    monkeypatch.setenv("SERENA_SKILL_STATE_DIR", str(tmp_path / "state"))
+    project = tmp_path / "repo-backend-auto"
+    project.mkdir()
+    service = SerenaService(project)
+    state = cached_state(project, language_backend="JetBrains")
+
+    assert service.server_manager.state_matches(state) is True

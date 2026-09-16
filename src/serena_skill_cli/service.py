@@ -11,6 +11,7 @@ from .errors import MCPCallError, MCPConnectionError, MCPSessionExpiredError, Se
 from .mcp_client import MCPClient, MCPSessionInfo
 from .server_manager import ServerManager
 from .state import ServerState
+from .tools import BACKEND_INDEPENDENT_TOOLS, adapt_tool_call, infer_language_backend
 
 T = TypeVar("T")
 Operation = Callable[[ServerState], Awaitable[T]]
@@ -24,17 +25,20 @@ class SerenaService:
         timeout: float = 30.0,
         startup_timeout: float = 120.0,
         serena_command: str | None = None,
+        language_backend: str | None = None,
     ):
         self.project = project.resolve()
         self.context = context
         self.timeout = timeout
         self.startup_timeout = max(startup_timeout, timeout)
         self.serena_command = serena_command
+        self.language_backend = language_backend
         self.server_manager = ServerManager(
             self.project,
             context=self.context,
             startup_timeout=self.startup_timeout,
             serena_command=self.serena_command,
+            language_backend=self.language_backend,
         )
         self.paths = self.server_manager.paths
         self.client = MCPClient(timeout=timeout)
@@ -44,7 +48,7 @@ class SerenaService:
             state,
             mcp_session_id=session.session_id,
             mcp_protocol_version=session.protocol_version,
-            version=2,
+            version=3,
         )
 
     def _save_session(self, state: ServerState, session: MCPSessionInfo) -> ServerState:
@@ -240,10 +244,60 @@ class SerenaService:
             return await self._retry_ambiguous(state, operation)
 
     async def call_tool(self, tool: str, arguments: dict, *, retry_safe: bool = False) -> object:
-        """Fast-path one tool call, recovering once when retrying is safe."""
+        """Fast-path one raw Serena tool call, recovering once when retrying is safe."""
 
         async def operation(state: ServerState) -> object:
             return await self._call_with_state(state, tool, arguments)
+
+        return await self._run_operation(operation, retry_safe=retry_safe)
+
+    async def _persist_language_backend(self, expected: ServerState, language_backend: str) -> None:
+        async with self.server_manager.lifecycle_lock():
+            current = self.server_manager.load_state()
+            if current is None:
+                return
+            same_server = (
+                current.pid == expected.pid
+                and current.process_identity == expected.process_identity
+                and current.url == expected.url
+                and current.mcp_session_id == expected.mcp_session_id
+                and current.mcp_protocol_version == expected.mcp_protocol_version
+            )
+            if not same_server or current.language_backend is not None:
+                return
+            replace(current, language_backend=language_backend, version=3).save(self.paths.state_file)
+
+    async def resolve_language_backend(self) -> str:
+        """Return the effective Serena backend, discovering config-driven backends once."""
+        if self.language_backend is not None:
+            return self.language_backend
+
+        async def operation(state: ServerState) -> str:
+            if state.language_backend is not None:
+                return state.language_backend
+            tool_names = await self._list_tools_with_state(state)
+            language_backend = infer_language_backend(tool_names)
+            await self._persist_language_backend(state, language_backend)
+            return language_backend
+
+        return await self._run_operation(
+            operation,
+            retry_safe=True,
+            recover_ambiguous_after_refresh=True,
+        )
+
+    async def call_wrapped_tool(self, tool: str, arguments: dict, *, retry_safe: bool = False) -> object:
+        if tool in BACKEND_INDEPENDENT_TOOLS:
+            return await self.call_tool(tool, arguments, retry_safe=retry_safe)
+        resolved_backend = await self.resolve_language_backend()
+
+        async def operation(state: ServerState) -> object:
+            # Prefer backend data attached to the exact server being called. This
+            # also handles a concurrent explicit backend restart between discovery
+            # and dispatch without sending the old backend's tool name.
+            language_backend = state.language_backend or resolved_backend
+            adapted_tool, adapted_arguments = adapt_tool_call(tool, arguments, language_backend)
+            return await self._call_with_state(state, adapted_tool, adapted_arguments)
 
         return await self._run_operation(operation, retry_safe=retry_safe)
 
@@ -323,6 +377,7 @@ class SerenaService:
             "port": state.port,
             "url": state.url,
             "context": state.context,
+            "language_backend": state.language_backend,
             "log": str(self.paths.log_file),
         }
 

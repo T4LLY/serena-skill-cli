@@ -74,3 +74,97 @@ def test_declaration_regex_accepts_one_capture_group():
     tool, args = declaration_args(ns(path="a.py", regex=r"def (foo)\(", within=None, body=False, info=False))
     assert tool == "find_declaration"
     assert args["regex"] == r"def (foo)\("
+
+
+def test_jetbrains_find_mapping_uses_backend_specific_tool_and_contract():
+    from serena_skill_cli.tools import adapt_tool_call
+
+    tool, args = adapt_tool_call(
+        "find_symbol",
+        {
+            "name_path_pattern": "Foo/bar",
+            "depth": 1,
+            "relative_path": "src/Foo.cs",
+            "include_body": False,
+            "include_info": True,
+            "include_kinds": [],
+            "exclude_kinds": [],
+            "substring_matching": False,
+            "max_matches": 2,
+            "max_answer_chars": 5000,
+        },
+        "JetBrains",
+    )
+
+    assert tool == "jet_brains_find_symbol"
+    assert args == {
+        "name_path_pattern": "Foo/bar",
+        "depth": 1,
+        "relative_path": "src/Foo.cs",
+        "include_body": False,
+        "include_info": True,
+        "max_matches": 2,
+        "max_answer_chars": 5000,
+    }
+
+
+def test_jetbrains_rejects_lsp_only_find_filters():
+    from serena_skill_cli.tools import adapt_tool_call
+
+    with pytest.raises(ValueError, match="--include-kind is LSP-only"):
+        adapt_tool_call(
+            "find_symbol",
+            {
+                "include_kinds": [12],
+                "exclude_kinds": [],
+                "substring_matching": False,
+            },
+            "JetBrains",
+        )
+
+    with pytest.raises(ValueError, match="--substring is LSP-only"):
+        adapt_tool_call(
+            "find_symbol",
+            {
+                "include_kinds": [],
+                "exclude_kinds": [],
+                "substring_matching": True,
+            },
+            "JetBrains",
+        )
+
+
+def test_jetbrains_rename_and_safe_delete_argument_mapping():
+    from serena_skill_cli.tools import adapt_tool_call
+
+    rename_tool, rename_args = adapt_tool_call(
+        "rename_symbol",
+        {"name_path": "Foo/bar", "relative_path": "Foo.cs", "new_name": "baz"},
+        "JetBrains",
+    )
+    delete_tool, delete_args = adapt_tool_call(
+        "safe_delete_symbol",
+        {"name_path_pattern": "Foo/bar", "relative_path": "Foo.cs"},
+        "JetBrains",
+    )
+
+    assert rename_tool == "jet_brains_rename"
+    assert rename_args["name_path"] == "Foo/bar"
+    assert delete_tool == "jet_brains_safe_delete"
+    assert delete_args == {"name_path": "Foo/bar", "relative_path": "Foo.cs"}
+
+
+def test_jetbrains_diagnostics_requires_explicit_optional_tool_call():
+    from serena_skill_cli.tools import adapt_tool_call
+
+    with pytest.raises(ValueError, match="jet_brains_run_inspections"):
+        adapt_tool_call("get_diagnostics_for_file", {"relative_path": "Foo.cs"}, "JetBrains")
+
+
+def test_backend_inference_uses_advertised_replacement_tools():
+    from serena_skill_cli.tools import infer_language_backend
+
+    assert infer_language_backend(["jet_brains_find_symbol", "replace_symbol_body"]) == "JetBrains"
+    assert infer_language_backend(["find_symbol", "replace_symbol_body"]) == "LSP"
+    with pytest.raises(ValueError, match="Could not infer"):
+        infer_language_backend(["replace_symbol_body"])

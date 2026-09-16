@@ -191,3 +191,115 @@ async def test_recent_server_list_tools_uses_remaining_startup_timeout(tmp_path:
     await service.list_tools()
 
     assert client.last_timeout == pytest.approx(110.0)
+
+
+@pytest.mark.asyncio
+async def test_wrapped_lsp_call_keeps_one_http_tool_call_when_backend_is_cached(tmp_path: Path, monkeypatch):
+    monkeypatch.setenv("SERENA_SKILL_STATE_DIR", str(tmp_path / "state"))
+    project = tmp_path / "repo-wrapped-lsp"
+    project.mkdir()
+    service = SerenaService(project)
+    client = FakeClient()
+    service.client = client
+    cached_state(project, language_backend="LSP").save(service.paths.state_file)
+    monkeypatch.setattr(server_manager_module, "process_alive", lambda pid: pid == 123)
+    monkeypatch.setattr(server_manager_module, "process_identity", lambda pid: "proc-123" if pid == 123 else None)
+
+    result = await service.call_wrapped_tool("find_symbol", {"name_path_pattern": "Foo"}, retry_safe=True)
+
+    assert result["tool"] == "find_symbol"
+    assert client.list_calls == 0
+    assert client.tool_calls == 1
+
+
+@pytest.mark.asyncio
+async def test_wrapped_jetbrains_call_maps_tool_without_list_when_backend_is_explicit(tmp_path: Path, monkeypatch):
+    monkeypatch.setenv("SERENA_SKILL_STATE_DIR", str(tmp_path / "state"))
+    project = tmp_path / "repo-wrapped-jb"
+    project.mkdir()
+    service = SerenaService(project, language_backend="JetBrains")
+    client = FakeClient()
+    service.client = client
+    cached_state(project, language_backend="JetBrains").save(service.paths.state_file)
+    monkeypatch.setattr(server_manager_module, "process_alive", lambda pid: pid == 123)
+    monkeypatch.setattr(server_manager_module, "process_identity", lambda pid: "proc-123" if pid == 123 else None)
+
+    result = await service.call_wrapped_tool(
+        "find_symbol",
+        {
+            "name_path_pattern": "Foo",
+            "depth": 0,
+            "relative_path": "",
+            "include_body": False,
+            "include_info": False,
+            "include_kinds": [],
+            "exclude_kinds": [],
+            "substring_matching": False,
+            "max_matches": -1,
+            "max_answer_chars": -1,
+        },
+        retry_safe=True,
+    )
+
+    assert result["tool"] == "jet_brains_find_symbol"
+    assert result["arguments"]["relative_path"] is None
+    assert client.list_calls == 0
+    assert client.tool_calls == 1
+
+
+@pytest.mark.asyncio
+async def test_config_driven_backend_is_discovered_once_and_persisted(tmp_path: Path, monkeypatch):
+    monkeypatch.setenv("SERENA_SKILL_STATE_DIR", str(tmp_path / "state"))
+    project = tmp_path / "repo-discover-jb"
+    project.mkdir()
+    service = SerenaService(project)
+    client = FakeClient(tool_names=["jet_brains_find_symbol", "replace_symbol_body"])
+    service.client = client
+    cached_state(project, language_backend=None).save(service.paths.state_file)
+    monkeypatch.setattr(server_manager_module, "process_alive", lambda pid: pid == 123)
+    monkeypatch.setattr(server_manager_module, "process_identity", lambda pid: "proc-123" if pid == 123 else None)
+
+    arguments = {
+        "name_path_pattern": "Foo",
+        "depth": 0,
+        "relative_path": "",
+        "include_body": False,
+        "include_info": False,
+        "include_kinds": [],
+        "exclude_kinds": [],
+        "substring_matching": False,
+        "max_matches": -1,
+        "max_answer_chars": -1,
+    }
+    first = await service.call_wrapped_tool("find_symbol", arguments, retry_safe=True)
+    second = await service.call_wrapped_tool("find_symbol", arguments, retry_safe=True)
+
+    assert first["tool"] == "jet_brains_find_symbol"
+    assert second["tool"] == "jet_brains_find_symbol"
+    assert client.list_calls == 1
+    persisted = ServerState.load(service.paths.state_file)
+    assert persisted is not None
+    assert persisted.language_backend == "JetBrains"
+    assert persisted.version == 3
+
+
+@pytest.mark.asyncio
+async def test_backend_independent_edit_does_not_require_backend_discovery(tmp_path: Path, monkeypatch):
+    monkeypatch.setenv("SERENA_SKILL_STATE_DIR", str(tmp_path / "state"))
+    project = tmp_path / "repo-backend-independent-edit"
+    project.mkdir()
+    service = SerenaService(project)
+    client = FakeClient(tool_names=["replace_symbol_body"])
+    service.client = client
+    cached_state(project, language_backend=None).save(service.paths.state_file)
+    monkeypatch.setattr(server_manager_module, "process_alive", lambda pid: pid == 123)
+    monkeypatch.setattr(server_manager_module, "process_identity", lambda pid: "proc-123" if pid == 123 else None)
+
+    result = await service.call_wrapped_tool(
+        "replace_symbol_body",
+        {"name_path": "Foo/bar", "relative_path": "Foo.cs", "body": "def bar(): pass"},
+    )
+
+    assert result["tool"] == "replace_symbol_body"
+    assert client.list_calls == 0
+    assert client.tool_calls == 1

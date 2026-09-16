@@ -26,3 +26,4 @@ Rules:
 - Keep `--max-chars` bounded when a query could return many results.
 - Results are JSON by default. Use `--pretty` only for human inspection.
 - If a needed Serena capability is not wrapped, inspect `serena-cli tool list` and use `serena-cli tool call` sparingly.
+- With the JetBrains backend, use the backend-specific wildcard syntax instead of `--substring`/kind filters; `symbol diagnostics` has no contract-equivalent wrapper, so use the optional `jet_brains_run_inspections` tool explicitly when enabled.

@@ -38,6 +38,18 @@ def test_default_context_uses_current_generic_ide_context():
     assert ns.context == "ide"
 
 
+def test_parser_accepts_upstream_language_backend_override():
+    ns = build_parser().parse_args(["--language-backend", "JetBrains", "server", "status"])
+
+    assert ns.language_backend == "JetBrains"
+
+
+def test_parser_leaves_language_backend_to_serena_by_default():
+    ns = build_parser().parse_args(["server", "status"])
+
+    assert ns.language_backend is None
+
+
 def test_tool_call_reports_invalid_args_json_cleanly(tmp_path, capsys):
     rc = main(["--project", str(tmp_path), "tool", "call", "find_symbol", "--args-json", "{"])
 

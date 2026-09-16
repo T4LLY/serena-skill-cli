@@ -5,13 +5,14 @@ from serena_skill_cli.state import ServerState
 
 
 class FakeClient:
-    def __init__(self):
+    def __init__(self, tool_names: list[str] | None = None):
         self.ready_calls = 0
         self.tool_calls = 0
         self.initialize_calls = 0
         self.list_calls = 0
         self.last_session = None
         self.last_timeout = None
+        self.tool_names = tool_names or ["find_symbol"]
 
     async def initialize_session(self, _url, **_kwargs):
         self.initialize_calls += 1
@@ -32,10 +33,16 @@ class FakeClient:
         self.list_calls += 1
         self.last_session = (kwargs.get("session_id"), kwargs.get("protocol_version"))
         self.last_timeout = kwargs.get("timeout")
-        return ["find_symbol"]
+        return list(self.tool_names)
 
 
-def cached_state(project: Path, *, pid: int = 123, session: str = "session-old") -> ServerState:
+def cached_state(
+    project: Path,
+    *,
+    pid: int = 123,
+    session: str = "session-old",
+    language_backend: str | None = "LSP",
+) -> ServerState:
     return ServerState(
         project=str(project.resolve()),
         pid=pid,
@@ -46,4 +53,5 @@ def cached_state(project: Path, *, pid: int = 123, session: str = "session-old")
         process_identity=f"proc-{pid}",
         mcp_session_id=session,
         mcp_protocol_version="2025-06-18",
+        language_backend=language_backend,
     )

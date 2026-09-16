@@ -19,5 +19,5 @@ Rules:
 - Before `replace-body`, retrieve the exact symbol with `serena-cli symbol find ... --body`.
 - Before rename or safe delete, inspect references when the impact is not already obvious.
 - Prefer `--content-file` for multiline code to avoid shell quoting errors.
-- After edits, run the project tests/build and `serena-cli symbol diagnostics` for affected files when useful.
+- After edits, run the project tests/build and diagnostics when useful. Use `serena-cli symbol diagnostics` with LSP; with JetBrains use the optional `jet_brains_run_inspections` tool explicitly when enabled.
 - Never broaden the requested change merely because a semantic edit makes it easy.

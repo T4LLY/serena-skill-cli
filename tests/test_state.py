@@ -146,3 +146,35 @@ def test_state_save_retries_transient_permission_error(tmp_path: Path, monkeypat
 
     assert ServerState.load(path) == state
     assert attempts == 2
+
+
+def test_language_backend_round_trip(tmp_path: Path):
+    path = tmp_path / "state.json"
+    state = ServerState(
+        project="/repo",
+        pid=12,
+        port=19400,
+        url="http://127.0.0.1:19400/mcp",
+        context="ide",
+        started_at=1.0,
+        language_backend="JetBrains",
+    )
+    state.save(path)
+
+    loaded = ServerState.load(path)
+
+    assert loaded == state
+    assert loaded is not None
+    assert loaded.version == 3
+    assert loaded.language_backend == "JetBrains"
+
+
+def test_invalid_language_backend_is_treated_as_missing(tmp_path: Path):
+    path = tmp_path / "state.json"
+    path.write_text(
+        '{"project":"/repo","pid":12,"port":19400,"url":"http://127.0.0.1:19400/mcp",'
+        '"context":"ide","started_at":1.0,"language_backend":"Other","version":3}',
+        encoding="utf-8",
+    )
+
+    assert ServerState.load(path) is None

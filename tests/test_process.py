@@ -72,3 +72,15 @@ def test_stop_process_signals_serena_process_group(monkeypatch):
     process_module.stop_process(123, timeout=0.1, expected_identity="owned")
 
     assert signals == [(123, process_module.signal.SIGTERM)]
+
+
+def test_server_command_passes_optional_language_backend(tmp_path: Path):
+    cmd = build_server_command(tmp_path, 19401, "ide", "serena", "JetBrains")
+
+    assert cmd[cmd.index("--language-backend") + 1] == "JetBrains"
+
+
+def test_server_command_omits_language_backend_when_unspecified(tmp_path: Path):
+    cmd = build_server_command(tmp_path, 19401, "ide", "serena")
+
+    assert "--language-backend" not in cmd

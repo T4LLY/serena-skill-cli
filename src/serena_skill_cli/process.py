@@ -41,8 +41,14 @@ def parse_serena_command(command: str | None = None) -> list[str]:
     return parts
 
 
-def build_server_command(project: Path, port: int, context: str, command: str | None = None) -> list[str]:
-    return [
+def build_server_command(
+    project: Path,
+    port: int,
+    context: str,
+    command: str | None = None,
+    language_backend: str | None = None,
+) -> list[str]:
+    result = [
         *parse_serena_command(command),
         "start-mcp-server",
         "--transport",
@@ -62,6 +68,9 @@ def build_server_command(project: Path, port: int, context: str, command: str | 
         "--enable-gui-log-window",
         "false",
     ]
+    if language_backend is not None:
+        result.extend(["--language-backend", language_backend])
+    return result
 
 
 def _windows_creationflags() -> int:
@@ -81,7 +90,12 @@ def _windows_startupinfo():
 
 
 def spawn_server(
-    project: Path, port: int, context: str, log_file: Path, command: str | None = None
+    project: Path,
+    port: int,
+    context: str,
+    log_file: Path,
+    command: str | None = None,
+    language_backend: str | None = None,
 ) -> subprocess.Popen:
     log_file.parent.mkdir(parents=True, exist_ok=True)
     # Keep only the current server run. This prevents an unattended daemon from
@@ -102,7 +116,7 @@ def spawn_server(
     else:
         kwargs["start_new_session"] = True
     try:
-        proc = subprocess.Popen(build_server_command(project, port, context, command), **kwargs)
+        proc = subprocess.Popen(build_server_command(project, port, context, command, language_backend), **kwargs)
     except Exception:
         log.close()
         raise

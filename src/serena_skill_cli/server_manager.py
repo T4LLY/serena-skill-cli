@@ -41,11 +41,13 @@ class ServerManager:
         context: str,
         startup_timeout: float,
         serena_command: str | None = None,
+        language_backend: str | None = None,
     ) -> None:
         self.project = project.resolve()
         self.context = context
         self.startup_timeout = startup_timeout
         self.serena_command = serena_command
+        self.language_backend = language_backend
         self.paths = ProjectPaths.for_project(self.project)
 
     def lifecycle_lock(self) -> FileLock:
@@ -72,7 +74,9 @@ class ServerManager:
             return False
 
     def state_matches(self, state: ServerState) -> bool:
-        return state.version in {1, 2} and self.same_project(state) and state.context == self.context
+        if state.version not in {1, 2, 3} or not self.same_project(state) or state.context != self.context:
+            return False
+        return not (self.language_backend is not None and state.language_backend != self.language_backend)
 
     def inspect(self) -> ServerInspection:
         state = self.load_state()
@@ -125,7 +129,14 @@ class ServerManager:
             global_lock = self.paths.root / "ports.lock"
             async with FileLock(global_lock, timeout=self.startup_timeout):
                 port = allocate_port(self.project)
-                proc = spawn_server(self.project, port, self.context, self.paths.log_file, self.serena_command)
+                proc = spawn_server(
+                    self.project,
+                    port,
+                    self.context,
+                    self.paths.log_file,
+                    command=self.serena_command,
+                    language_backend=self.language_backend,
+                )
                 for attempt in range(3):
                     if proc.poll() is not None:
                         break
@@ -147,6 +158,7 @@ class ServerManager:
                     context=self.context,
                     started_at=time.time(),
                     process_identity=identity,
+                    language_backend=self.language_backend,
                 )
                 state.save(self.paths.state_file)
                 deadline = time.monotonic() + self.startup_timeout

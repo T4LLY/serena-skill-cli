@@ -12,6 +12,7 @@ from .output import render
 from .project import resolve_project
 from .service import SerenaService
 from .tools import (
+    LANGUAGE_BACKENDS,
     declaration_args,
     diagnostics_args,
     edit_args,
@@ -44,6 +45,11 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--version", action="version", version=__version__)
     parser.add_argument("--project", help="Project root. Defaults to nearest .serena/project.yml or .git ancestor.")
     parser.add_argument("--context", default="ide", help="Serena context passed to start-mcp-server.")
+    parser.add_argument(
+        "--language-backend",
+        choices=LANGUAGE_BACKENDS,
+        help="Override Serena language backend. Omit to use Serena project/global configuration.",
+    )
     parser.add_argument("--timeout", type=float, default=30.0, help="Timeout for one MCP operation.")
     parser.add_argument("--startup-timeout", type=float, default=120.0, help="Timeout for initial Serena/LSP startup.")
     parser.add_argument("--serena-command", help="Command used to launch Serena; env: SERENA_SKILL_SERENA_COMMAND.")
@@ -149,6 +155,7 @@ async def _run_async(ns) -> object:
         timeout=ns.timeout,
         startup_timeout=ns.startup_timeout,
         serena_command=ns.serena_command,
+        language_backend=ns.language_backend,
     )
 
     if ns.command == "server":
@@ -159,15 +166,15 @@ async def _run_async(ns) -> object:
             return {"stopped": True}
         if ns.server_command == "restart":
             state = await service.restart()
-            return {"pid": state.pid, "url": state.url}
+            return {"pid": state.pid, "url": state.url, "language_backend": state.language_backend}
         if ns.server_command == "logs":
             return service.log_tail(ns.lines)
         state = await service.ensure_server()
-        return {"pid": state.pid, "url": state.url}
+        return {"pid": state.pid, "url": state.url, "language_backend": state.language_backend}
 
     if ns.command in {"symbol", "edit"}:
         tool, arguments = ns.mapper(ns)
-        result = await service.call_tool(tool, arguments, retry_safe=ns.command == "symbol")
+        result = await service.call_wrapped_tool(tool, arguments, retry_safe=ns.command == "symbol")
         return result
     if ns.command == "tool":
         if ns.tool_command == "list":

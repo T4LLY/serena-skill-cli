@@ -18,7 +18,8 @@ class ServerState:
     process_identity: str | None = None
     mcp_session_id: str | None = None
     mcp_protocol_version: str | None = None
-    version: int = 2
+    language_backend: str | None = None
+    version: int = 3
 
     @property
     def has_cached_session(self) -> bool:
@@ -53,6 +54,10 @@ class ServerState:
             and (state.process_identity is None or type(state.process_identity) is str)
             and (state.mcp_session_id is None or type(state.mcp_session_id) is str)
             and (state.mcp_protocol_version is None or type(state.mcp_protocol_version) is str)
+            and (
+                state.language_backend is None
+                or (type(state.language_backend) is str and state.language_backend in {"LSP", "JetBrains"})
+            )
             and type(state.version) is int
         ):
             return None
