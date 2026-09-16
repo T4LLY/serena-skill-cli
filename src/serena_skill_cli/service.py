@@ -2,13 +2,19 @@ from __future__ import annotations
 
 import asyncio
 import time
+from collections.abc import Awaitable, Callable
 from dataclasses import replace
 from pathlib import Path
+from typing import TypeVar
 
 from .errors import MCPCallError, MCPConnectionError, MCPSessionExpiredError, SerenaToolError, ServerStartError
 from .mcp_client import MCPClient, MCPSessionInfo
 from .server_manager import ServerManager
 from .state import ServerState
+
+
+T = TypeVar("T")
+Operation = Callable[[ServerState], Awaitable[T]]
 
 
 class SerenaService:
@@ -164,49 +170,83 @@ class SerenaService:
         recovered = await self.ensure_server(probe_existing=True)
         return await self.ensure_session(recovered)
 
-    async def call_tool(self, tool: str, arguments: dict, *, retry_safe: bool = False) -> object:
-        """Fast-path one tool call, recovering once when retrying is safe."""
+    async def _operation_state(self) -> ServerState:
         state = await self.ensure_server(probe_existing=False)
         try:
-            state = await self.ensure_session(state)
+            return await self.ensure_session(state)
         except MCPConnectionError:
-            state = await self._recover_server(state)
+            return await self._recover_server(state)
+
+    async def _recover_and_run(self, state: ServerState, operation: Operation[T]) -> T:
+        state = await self._recover_server(state)
+        return await operation(state)
+
+    async def _refresh_and_run(
+        self,
+        state: ServerState,
+        operation: Operation[T],
+        *,
+        recover_ambiguous: bool,
+    ) -> T:
+        """Refresh an expired session and preserve the caller's retry contract."""
         try:
-            return await self._call_with_state(state, tool, arguments)
-        except MCPSessionExpiredError:
-            # Serena's session manager returns 404 before dispatch for an unknown
-            # session, so refreshing and retrying is safe even for edit tools.
+            state = await self.refresh_session(state)
+            return await operation(state)
+        except MCPConnectionError:
+            return await self._recover_and_run(state, operation)
+        except MCPCallError:
+            if not recover_ambiguous:
+                raise
+            return await self._recover_and_run(state, operation)
+
+    async def _retry_ambiguous(self, state: ServerState, operation: Operation[T]) -> T:
+        """Retry a read-only operation once on the live session before recovery."""
+        if self.server_manager.is_live(state):
             try:
-                state = await self.refresh_session(state)
-                return await self._call_with_state(state, tool, arguments)
-            except MCPConnectionError:
-                state = await self._recover_server(state)
-                return await self._call_with_state(state, tool, arguments)
+                return await operation(state)
+            except MCPSessionExpiredError:
+                return await self._refresh_and_run(state, operation, recover_ambiguous=True)
+            except (MCPConnectionError, MCPCallError):
+                pass
+        return await self._recover_and_run(state, operation)
+
+    async def _run_operation(
+        self,
+        operation: Operation[T],
+        *,
+        retry_safe: bool,
+        recover_ambiguous_after_refresh: bool = False,
+    ) -> T:
+        state = await self._operation_state()
+        try:
+            return await operation(state)
+        except MCPSessionExpiredError:
+            # Serena returns 404 before dispatch for an unknown session, so the
+            # first retry after refreshing the session is safe even for edits.
+            return await self._refresh_and_run(
+                state,
+                operation,
+                recover_ambiguous=recover_ambiguous_after_refresh,
+            )
         except SerenaToolError:
             raise
         except MCPConnectionError:
             # The TCP connection never reached the operation phase.
-            state = await self._recover_server(state)
-            return await self._call_with_state(state, tool, arguments)
-        except MCPCallError as first_error:
-            # The request may already have executed. Never auto-retry a mutating
-            # call because insert/rename/delete could be applied twice. Read-only
-            # requests may be repeated once on the same live session.
+            return await self._recover_and_run(state, operation)
+        except MCPCallError:
+            # The request may already have executed. Only callers that explicitly
+            # mark the operation retry-safe may repeat an ambiguous request.
             if not retry_safe:
-                raise first_error
-            if self.server_manager.is_live(state):
-                try:
-                    return await self._call_with_state(state, tool, arguments)
-                except MCPSessionExpiredError:
-                    try:
-                        state = await self.refresh_session(state)
-                        return await self._call_with_state(state, tool, arguments)
-                    except (MCPConnectionError, MCPCallError):
-                        pass
-                except (MCPConnectionError, MCPCallError):
-                    pass
-            state = await self._recover_server(state)
+                raise
+            return await self._retry_ambiguous(state, operation)
+
+    async def call_tool(self, tool: str, arguments: dict, *, retry_safe: bool = False) -> object:
+        """Fast-path one tool call, recovering once when retrying is safe."""
+
+        async def operation(state: ServerState) -> object:
             return await self._call_with_state(state, tool, arguments)
+
+        return await self._run_operation(operation, retry_safe=retry_safe)
 
     async def _list_tools_with_state(self, state: ServerState) -> list[str]:
         return await self.client.list_tools(
@@ -217,38 +257,11 @@ class SerenaService:
         )
 
     async def list_tools(self) -> list[str]:
-        state = await self.ensure_server(probe_existing=False)
-        try:
-            state = await self.ensure_session(state)
-        except MCPConnectionError:
-            state = await self._recover_server(state)
-        try:
-            return await self._list_tools_with_state(state)
-        except MCPSessionExpiredError:
-            try:
-                state = await self.refresh_session(state)
-                return await self._list_tools_with_state(state)
-            except (MCPConnectionError, MCPCallError):
-                state = await self._recover_server(state)
-                return await self._list_tools_with_state(state)
-        except MCPConnectionError:
-            state = await self._recover_server(state)
-            return await self._list_tools_with_state(state)
-        except MCPCallError:
-            # tools/list is read-only, so an ambiguous response can be retried.
-            if self.server_manager.is_live(state):
-                try:
-                    return await self._list_tools_with_state(state)
-                except MCPSessionExpiredError:
-                    try:
-                        state = await self.refresh_session(state)
-                        return await self._list_tools_with_state(state)
-                    except (MCPConnectionError, MCPCallError):
-                        pass
-                except (MCPConnectionError, MCPCallError):
-                    pass
-            state = await self._recover_server(state)
-            return await self._list_tools_with_state(state)
+        return await self._run_operation(
+            self._list_tools_with_state,
+            retry_safe=True,
+            recover_ambiguous_after_refresh=True,
+        )
 
     def _same_project(self, state: ServerState) -> bool:
         return self.server_manager.same_project(state)
