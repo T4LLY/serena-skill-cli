@@ -43,6 +43,7 @@ def cached_state(project: Path, *, pid: int = 123, session: str = "session-old")
         url="http://127.0.0.1:19400/mcp",
         context="ide",
         started_at=1.0,
+        process_identity=f"proc-{pid}",
         mcp_session_id=session,
         mcp_protocol_version="2025-06-18",
     )

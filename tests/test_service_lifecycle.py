@@ -47,6 +47,7 @@ async def test_status_is_local_by_default_and_probe_is_explicit(tmp_path: Path, 
     state = cached_state(project)
     state.save(service.paths.state_file)
     monkeypatch.setattr(server_manager_module, "process_alive", lambda pid: pid == 123)
+    monkeypatch.setattr(server_manager_module, "process_identity", lambda pid: "proc-123" if pid == 123 else None)
     monkeypatch.setattr(server_manager_module, "is_listening", lambda port: port == 19400)
 
     local = await service.status()
@@ -90,7 +91,15 @@ def test_legacy_state_is_removed_without_terminating_pid(tmp_path: Path, monkeyp
     project = tmp_path / "repo-legacy-pid"
     project.mkdir()
     service = SerenaService(project)
-    state = cached_state(project)
+    state = ServerState(
+        project=str(project.resolve()),
+        pid=123,
+        port=19400,
+        url="http://127.0.0.1:19400/mcp",
+        context="ide",
+        started_at=1.0,
+        version=1,
+    )
     state.save(service.paths.state_file)
     stopped = []
     monkeypatch.setattr(server_manager_module, "stop_process", lambda *args, **kwargs: stopped.append((args, kwargs)))
@@ -199,6 +208,35 @@ async def test_async_state_discard_runs_process_shutdown_in_a_thread(tmp_path: P
 
     assert calls[0] == (stop, (123,), {"expected_identity": "proc-123"})
     assert calls[1] == "stop"
+
+
+@pytest.mark.asyncio
+async def test_start_refuses_to_persist_state_without_process_identity(tmp_path: Path, monkeypatch):
+    monkeypatch.setenv("SERENA_SKILL_STATE_DIR", str(tmp_path / "state"))
+    project = tmp_path / "repo-no-identity"
+    project.mkdir()
+    service = SerenaService(project)
+    stopped = []
+    saves = []
+
+    class FakeProc:
+        pid = 456
+
+        def poll(self):
+            return None
+
+    monkeypatch.setattr(server_manager_module, "allocate_port", lambda _project: 19400)
+    monkeypatch.setattr(server_manager_module, "spawn_server", lambda *_args, **_kwargs: FakeProc())
+    monkeypatch.setattr(server_manager_module, "process_identity", lambda _pid: None)
+    monkeypatch.setattr(server_manager_module, "stop_process", lambda *args, **kwargs: stopped.append((args, kwargs)))
+    monkeypatch.setattr(ServerState, "save", lambda *_args: saves.append(True))
+
+    with pytest.raises(ServerStartError, match="process identity"):
+        await service.ensure_server()
+
+    assert saves == []
+    assert stopped == [((456,), {})]
+    assert not service.paths.state_file.exists()
 
 
 @pytest.mark.asyncio

@@ -19,6 +19,7 @@ async def test_reuses_ready_matching_server_and_cached_session(tmp_path: Path, m
     state = cached_state(project)
     state.save(service.paths.state_file)
     monkeypatch.setattr(server_manager_module, "process_alive", lambda pid: pid == 123)
+    monkeypatch.setattr(server_manager_module, "process_identity", lambda pid: "proc-123" if pid == 123 else None)
 
     assert await service.ensure_server() == state
     assert service.client.ready_calls == 1
@@ -27,13 +28,13 @@ async def test_reuses_ready_matching_server_and_cached_session(tmp_path: Path, m
 
 
 @pytest.mark.asyncio
-async def test_uncached_legacy_state_is_upgraded_without_restarting_serena(tmp_path: Path, monkeypatch):
+async def test_identityless_legacy_state_is_replaced_without_killing_unknown_pid(tmp_path: Path, monkeypatch):
     monkeypatch.setenv("SERENA_SKILL_STATE_DIR", str(tmp_path / "state"))
     project = tmp_path / "repo"
     project.mkdir()
     service = SerenaService(project)
     service.client = FakeClient()
-    state = ServerState(
+    legacy = ServerState(
         project=str(project.resolve()),
         pid=123,
         port=19400,
@@ -42,19 +43,30 @@ async def test_uncached_legacy_state_is_upgraded_without_restarting_serena(tmp_p
         started_at=1.0,
         version=1,
     )
-    state.save(service.paths.state_file)
-    killed = []
-    monkeypatch.setattr(server_manager_module, "process_alive", lambda pid: pid == 123)
-    monkeypatch.setattr(server_manager_module, "stop_process", lambda pid: killed.append(pid))
+    legacy.save(service.paths.state_file)
+    stopped = []
 
-    upgraded = await service.ensure_server()
+    class FakeProc:
+        pid = 456
 
-    assert upgraded.pid == 123
-    assert upgraded.version == 2
-    assert upgraded.mcp_session_id == "session-new"
+        def poll(self):
+            return None
+
+    monkeypatch.setattr(server_manager_module, "process_alive", lambda pid: pid in {123, 456})
+    monkeypatch.setattr(server_manager_module, "allocate_port", lambda _project: 19401)
+    monkeypatch.setattr(server_manager_module, "spawn_server", lambda *_args, **_kwargs: FakeProc())
+    monkeypatch.setattr(server_manager_module, "process_identity", lambda pid: "proc-456" if pid == 456 else None)
+    monkeypatch.setattr(server_manager_module, "is_listening", lambda port: port == 19401)
+    monkeypatch.setattr(server_manager_module, "stop_process", lambda *args, **kwargs: stopped.append((args, kwargs)))
+
+    replacement_state = await service.ensure_server()
+
+    assert replacement_state.pid == 456
+    assert replacement_state.process_identity == "proc-456"
+    assert replacement_state.mcp_session_id == "session-new"
     assert service.client.initialize_calls == 1
-    assert killed == []
-    assert ServerState.load(service.paths.state_file) == upgraded
+    assert stopped == []
+    assert ServerState.load(service.paths.state_file) == replacement_state
 
 
 @pytest.mark.asyncio
@@ -67,6 +79,7 @@ async def test_expired_session_refreshes_without_restarting_server_even_for_muta
     state.save(service.paths.state_file)
     killed = []
     monkeypatch.setattr(server_manager_module, "process_alive", lambda pid: pid == 123)
+    monkeypatch.setattr(server_manager_module, "process_identity", lambda pid: "proc-123" if pid == 123 else None)
     monkeypatch.setattr(server_manager_module, "stop_process", lambda pid: killed.append(pid))
 
     class ExpiringClient(FakeClient):
@@ -100,6 +113,7 @@ async def test_status_probe_refreshes_expired_cached_session(tmp_path: Path, mon
     state = cached_state(project)
     state.save(service.paths.state_file)
     monkeypatch.setattr(server_manager_module, "process_alive", lambda pid: pid == 123)
+    monkeypatch.setattr(server_manager_module, "process_identity", lambda pid: "proc-123" if pid == 123 else None)
     monkeypatch.setattr(server_manager_module, "is_listening", lambda port: port == 19400)
 
     class ExpiredProbeClient(FakeClient):
@@ -134,6 +148,7 @@ async def test_expired_session_disconnect_recovers_server_for_mutation(tmp_path:
     state = cached_state(project)
     state.save(service.paths.state_file)
     monkeypatch.setattr(server_manager_module, "process_alive", lambda pid: pid == 123)
+    monkeypatch.setattr(server_manager_module, "process_identity", lambda pid: "proc-123" if pid == 123 else None)
 
     class ExpireThenDisconnectClient(FakeClient):
         async def call_tool(self, _url, tool, arguments, **_kwargs):
@@ -171,6 +186,7 @@ async def test_retry_safe_refresh_disconnect_recovers_server(tmp_path: Path, mon
     state = cached_state(project)
     state.save(service.paths.state_file)
     monkeypatch.setattr(server_manager_module, "process_alive", lambda pid: pid == 123)
+    monkeypatch.setattr(server_manager_module, "process_identity", lambda pid: "proc-123" if pid == 123 else None)
     monkeypatch.setattr(server_manager_module, "is_listening", lambda port: port == 19400)
 
     class RetryRefreshDisconnectClient(FakeClient):
@@ -211,6 +227,7 @@ async def test_list_tools_refresh_disconnect_recovers_server(tmp_path: Path, mon
     state = cached_state(project)
     state.save(service.paths.state_file)
     monkeypatch.setattr(server_manager_module, "process_alive", lambda pid: pid == 123)
+    monkeypatch.setattr(server_manager_module, "process_identity", lambda pid: "proc-123" if pid == 123 else None)
 
     class ExpireThenDisconnectListClient(FakeClient):
         async def list_tools(self, _url, **_kwargs):
@@ -248,6 +265,7 @@ async def test_call_tool_recovers_when_ensure_session_raises_connection_error(tm
     state = cached_state(project)
     state.save(service.paths.state_file)
     monkeypatch.setattr(server_manager_module, "process_alive", lambda pid: pid == 123)
+    monkeypatch.setattr(server_manager_module, "process_identity", lambda pid: "proc-123" if pid == 123 else None)
 
     async def failing_ensure_session(expected):
         raise MCPConnectionError("session state changed")
@@ -280,6 +298,7 @@ async def test_list_tools_recovers_when_ensure_session_raises_connection_error(t
     state = cached_state(project)
     state.save(service.paths.state_file)
     monkeypatch.setattr(server_manager_module, "process_alive", lambda pid: pid == 123)
+    monkeypatch.setattr(server_manager_module, "process_identity", lambda pid: "proc-123" if pid == 123 else None)
 
     async def failing_ensure_session(expected):
         raise MCPConnectionError("session state changed")

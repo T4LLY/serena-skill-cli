@@ -20,6 +20,7 @@ async def test_tool_call_fast_path_uses_cached_session_without_readiness_or_init
     state = cached_state(project)
     state.save(service.paths.state_file)
     monkeypatch.setattr(server_manager_module, "process_alive", lambda pid: pid == 123)
+    monkeypatch.setattr(server_manager_module, "process_identity", lambda pid: "proc-123" if pid == 123 else None)
 
     result = await service.call_tool("find_symbol", {"name_path_pattern": "Foo"})
 
@@ -40,6 +41,7 @@ async def test_mutating_call_default_is_not_retried_after_ambiguous_failure(tmp_
     state = ServerState(**{**state.__dict__, "port": 19401, "url": "http://127.0.0.1:19401/mcp"})
     state.save(service.paths.state_file)
     monkeypatch.setattr(server_manager_module, "process_alive", lambda pid: pid == 321)
+    monkeypatch.setattr(server_manager_module, "process_identity", lambda pid: "proc-321" if pid == 321 else None)
 
     class AmbiguousClient(FakeClient):
         async def call_tool(self, _url, _tool, _arguments, **_kwargs):
@@ -66,6 +68,7 @@ async def test_read_call_can_opt_in_to_retry_after_ambiguous_failure(tmp_path: P
     state = cached_state(project)
     state.save(service.paths.state_file)
     monkeypatch.setattr(server_manager_module, "process_alive", lambda pid: pid == 123)
+    monkeypatch.setattr(server_manager_module, "process_identity", lambda pid: "proc-123" if pid == 123 else None)
     monkeypatch.setattr(server_manager_module, "is_listening", lambda port: port == 19400)
 
     class AmbiguousReadClient(FakeClient):
@@ -94,6 +97,7 @@ async def test_list_tools_retries_ambiguous_read_failure_on_live_server(tmp_path
     state = cached_state(project)
     state.save(service.paths.state_file)
     monkeypatch.setattr(server_manager_module, "process_alive", lambda pid: pid == 123)
+    monkeypatch.setattr(server_manager_module, "process_identity", lambda pid: "proc-123" if pid == 123 else None)
     monkeypatch.setattr(server_manager_module, "is_listening", lambda port: port == 19400)
 
     class AmbiguousListClient(FakeClient):
@@ -122,6 +126,7 @@ async def test_list_tools_uses_cached_session(tmp_path: Path, monkeypatch):
     state = cached_state(project)
     state.save(service.paths.state_file)
     monkeypatch.setattr(server_manager_module, "process_alive", lambda pid: pid == 123)
+    monkeypatch.setattr(server_manager_module, "process_identity", lambda pid: "proc-123" if pid == 123 else None)
 
     assert await service.list_tools() == ["find_symbol"]
     assert client.list_calls == 1
@@ -142,6 +147,7 @@ async def test_recent_server_tool_call_uses_remaining_startup_timeout(tmp_path: 
     state.save(service.paths.state_file)
     monkeypatch.setattr(service_module.time, "time", lambda: 1000.0)
     monkeypatch.setattr(server_manager_module, "process_alive", lambda pid: pid == 123)
+    monkeypatch.setattr(server_manager_module, "process_identity", lambda pid: "proc-123" if pid == 123 else None)
 
     await service.call_tool("find_symbol", {"name_path_pattern": "Foo"})
 
@@ -161,6 +167,7 @@ async def test_warm_server_tool_call_uses_normal_operation_timeout(tmp_path: Pat
     state.save(service.paths.state_file)
     monkeypatch.setattr(service_module.time, "time", lambda: 1000.0)
     monkeypatch.setattr(server_manager_module, "process_alive", lambda pid: pid == 123)
+    monkeypatch.setattr(server_manager_module, "process_identity", lambda pid: "proc-123" if pid == 123 else None)
 
     await service.call_tool("find_symbol", {"name_path_pattern": "Foo"})
 
@@ -179,6 +186,7 @@ async def test_recent_server_list_tools_uses_remaining_startup_timeout(tmp_path:
     state.save(service.paths.state_file)
     monkeypatch.setattr(service_module.time, "time", lambda: 1000.0)
     monkeypatch.setattr(server_manager_module, "process_alive", lambda pid: pid == 123)
+    monkeypatch.setattr(server_manager_module, "process_identity", lambda pid: "proc-123" if pid == 123 else None)
 
     await service.list_tools()
 

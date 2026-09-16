@@ -27,7 +27,7 @@ class ServerInspection:
 class StartedServer:
     state: ServerState
     process: subprocess.Popen
-    process_identity: str | None
+    process_identity: str
     deadline: float
 
 
@@ -55,10 +55,8 @@ class ServerManager:
         return ServerState.load(self.paths.state_file)
 
     def process_matches_state(self, state: ServerState) -> bool:
-        if not process_alive(state.pid):
+        if state.process_identity is None or not process_alive(state.pid):
             return False
-        if state.process_identity is None:
-            return True
         return process_identity(state.pid) == state.process_identity
 
     def port_is_listening(self, port: int) -> bool:
@@ -128,7 +126,19 @@ class ServerManager:
             async with FileLock(global_lock, timeout=self.startup_timeout):
                 port = allocate_port(self.project)
                 proc = spawn_server(self.project, port, self.context, self.paths.log_file, self.serena_command)
-                identity = process_identity(proc.pid)
+                for attempt in range(3):
+                    if proc.poll() is not None:
+                        break
+                    identity = process_identity(proc.pid)
+                    if identity is not None:
+                        break
+                    if attempt < 2:
+                        await asyncio.sleep(0.05)
+                if identity is None:
+                    raise ServerStartError(
+                        f"Could not establish Serena process identity for pid {proc.pid}; "
+                        "refusing to persist unsafe server state"
+                    )
                 state = ServerState(
                     project=str(self.project),
                     pid=proc.pid,
