@@ -84,6 +84,10 @@ Global options must come before the command, e.g.:
 serena-cli --project C:\src\MyProject --timeout 60 --startup-timeout 180 symbol find Foo
 ```
 
+## Output contract
+
+Command results are emitted as JSON. Argparse-level command-line syntax or type errors are JSON on stderr with exit code 2. Runtime failures and value-level validation errors are JSON on stderr with exit code 1. `--help` and `--version` remain plain-text, human-facing output and exit successfully.
+
 ## Serena launch override
 
 Default launch command is `serena`. To use another installation form:

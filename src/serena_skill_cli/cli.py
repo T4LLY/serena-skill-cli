@@ -14,6 +14,15 @@ from .skills import install_skills
 from .tools import declaration_args, diagnostics_args, edit_args, find_args, implementations_args, overview_args, refs_args
 
 
+class CLIUsageError(Exception):
+    """Raised when argparse rejects the command line."""
+
+
+class JSONArgumentParser(argparse.ArgumentParser):
+    def error(self, message: str) -> None:
+        raise CLIUsageError(message)
+
+
 def _common_symbol_filters(parser: argparse.ArgumentParser) -> None:
     parser.add_argument("--include-kind", type=int, action="append")
     parser.add_argument("--exclude-kind", type=int, action="append")
@@ -21,7 +30,7 @@ def _common_symbol_filters(parser: argparse.ArgumentParser) -> None:
 
 
 def build_parser() -> argparse.ArgumentParser:
-    parser = argparse.ArgumentParser(prog="serena-cli", description="Token-light CLI facade over a project-local Serena MCP server.")
+    parser = JSONArgumentParser(prog="serena-cli", description="Token-light CLI facade over a project-local Serena MCP server.")
     parser.add_argument("--version", action="version", version=__version__)
     parser.add_argument("--project", help="Project root. Defaults to nearest .serena/project.yml or .git ancestor.")
     parser.add_argument("--context", default="ide", help="Serena context passed to start-mcp-server.")
@@ -175,7 +184,11 @@ async def _run_async(ns) -> object:
 
 def main(argv: list[str] | None = None) -> int:
     parser = build_parser()
-    ns = parser.parse_args(argv)
+    try:
+        ns = parser.parse_args(argv)
+    except CLIUsageError as exc:
+        print(render({"error": str(exc), "error_type": type(exc).__name__}), file=sys.stderr)
+        return 2
     try:
         data = asyncio.run(_run_async(ns))
         print(render(data, pretty=ns.pretty))

@@ -1,3 +1,8 @@
+import json
+
+import pytest
+
+from serena_skill_cli import __version__
 from serena_skill_cli.cli import build_parser, main
 
 
@@ -41,3 +46,32 @@ def test_tool_call_reports_invalid_args_json_cleanly(tmp_path, capsys):
     assert '"error_type":"ValueError"' in error
     assert '"ok"' not in error
     assert "--args-json must be valid JSON:" in error
+
+
+def test_cli_argument_errors_are_json(capsys):
+    rc = main(["server"])
+
+    captured = capsys.readouterr()
+    assert rc == 2
+    assert captured.out == ""
+    error = json.loads(captured.err)
+    assert error["error_type"] == "CLIUsageError"
+    assert "server_command" in error["error"]
+
+
+@pytest.mark.parametrize(
+    ("argv", "expected"),
+    [
+        (["--help"], "usage: serena-cli"),
+        (["--version"], __version__),
+    ],
+)
+def test_help_and_version_remain_plain_text(argv, expected, capsys):
+    with pytest.raises(SystemExit) as exc_info:
+        main(argv)
+
+    captured = capsys.readouterr()
+    assert exc_info.value.code == 0
+    assert expected in captured.out
+    assert not captured.out.lstrip().startswith("{")
+    assert captured.err == ""
