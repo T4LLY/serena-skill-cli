@@ -15,6 +15,7 @@ Each project gets one automatically managed Serena Tools server, and a separate 
 ## Requirements
 
 - Python 3.11-3.14
+- MCP Python SDK 2.3.0 (installed with this CLI). The SDK still uses the stateful `initialize` handshake; the 2026 stateless protocol is not enabled. Cached HTTP/SSE requests retain their existing transport and session semantics.
 - Serena installed and initialized
 - `serena` available on PATH (or set `SERENA_SKILL_SERENA_COMMAND`)
 - Serena 1.x and 2.x classic Tools interface. On a cold start the CLI inspects `start-mcp-server --help` and explicitly selects `--agent-interface tools` when available. The effective interface is checked through `tools/list` at cold start. A project-level `agent_interface: REPL` can override the CLI option in Serena 2.x; in that case set it to `tools` or remove the override yourself. The CLI does not rewrite your Serena configuration.

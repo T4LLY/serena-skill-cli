@@ -1,5 +1,6 @@
 import asyncio
 from dataclasses import dataclass
+from types import SimpleNamespace
 
 import pytest
 
@@ -43,8 +44,53 @@ def test_normalize_error_truncates_unrecognized_oversized_payload():
     assert str(error.value).endswith("...")
 
 
+@pytest.fixture
+def sdk_v2_types(monkeypatch):
+    import sys
+    import types
+
+    @dataclass
+    class PaginatedRequestParams:
+        cursor: str
+
+    module = types.ModuleType("mcp_types")
+    module.PaginatedRequestParams = PaginatedRequestParams
+    version = types.ModuleType("mcp_types.version")
+    version.LATEST_HANDSHAKE_VERSION = "2025-11-25"
+    monkeypatch.setitem(sys.modules, "mcp_types", module)
+    monkeypatch.setitem(sys.modules, "mcp_types.version", version)
+
+
+@pytest.fixture
+def sdk_v2_http(monkeypatch):
+    import sys
+    import types
+
+    class FakeHTTPClient:
+        def __init__(self, *, timeout, event_hooks):
+            assert timeout is None
+            self.hooks = event_hooks["response"]
+            self.closed = False
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *_args):
+            self.closed = True
+
+        async def receive_session(self, session_id):
+            for hook in self.hooks:
+                await hook(SimpleNamespace(headers={"mcp-session-id": session_id}))
+
+    module = types.ModuleType("httpx2")
+    module.AsyncClient = FakeHTTPClient
+    monkeypatch.setitem(sys.modules, "httpx2", module)
+
+
 @pytest.mark.asyncio
-async def test_initialize_session_keeps_server_session_alive(monkeypatch):
+@pytest.mark.usefixtures("sdk_v2_http", "sdk_v2_types")
+@pytest.mark.parametrize("session_id", ["session-id", None])
+async def test_initialize_session_keeps_server_session_alive(monkeypatch, session_id):
     import sys
     import types
     from contextlib import asynccontextmanager
@@ -54,13 +100,16 @@ async def test_initialize_session_keeps_server_session_alive(monkeypatch):
     observed = {}
 
     @asynccontextmanager
-    async def fake_streamable_http_client(url, *, terminate_on_close=True):
+    async def fake_streamable_http_client(url, *, http_client, terminate_on_close=True):
         observed["url"] = url
         observed["terminate_on_close"] = terminate_on_close
-        yield read_stream, write_stream, lambda: "session-id"
+        if session_id is not None:
+            await http_client.receive_session(session_id)
+        yield read_stream, write_stream
+        assert not http_client.closed
 
     class InitResult:
-        protocolVersion = "2025-06-18"
+        protocol_version = "2025-06-18"
 
     class FakeClientSession:
         def __init__(self, read, write):
@@ -87,7 +136,7 @@ async def test_initialize_session_keeps_server_session_alive(monkeypatch):
 
     info = await MCPClient(timeout=1).initialize_session("http://127.0.0.1:19400/mcp")
 
-    assert info.session_id == "session-id"
+    assert info.session_id == session_id
     assert info.protocol_version == "2025-06-18"
     assert observed == {
         "url": "http://127.0.0.1:19400/mcp",
@@ -244,6 +293,7 @@ async def test_cached_list_tools_rejects_repeated_cursor(monkeypatch):
 
 
 @pytest.mark.asyncio
+@pytest.mark.usefixtures("sdk_v2_types")
 async def test_fallback_list_tools_follows_next_cursor(monkeypatch):
     client = MCPClient(timeout=2)
     calls = []
@@ -255,7 +305,7 @@ async def test_fallback_list_tools_follows_next_cursor(monkeypatch):
     @dataclass
     class Page:
         tools: list[Tool]
-        nextCursor: str | None = None
+        next_cursor: str | None = None
 
     pages = {
         None: Page([Tool("first")], "page-2"),
@@ -263,7 +313,8 @@ async def test_fallback_list_tools_follows_next_cursor(monkeypatch):
     }
 
     class FakeSession:
-        async def list_tools(self, *, cursor=None):
+        async def list_tools(self, *, params=None):
+            cursor = None if params is None else params.cursor
             calls.append(cursor)
             return pages[cursor]
 
@@ -277,16 +328,17 @@ async def test_fallback_list_tools_follows_next_cursor(monkeypatch):
 
 
 @pytest.mark.asyncio
+@pytest.mark.usefixtures("sdk_v2_types")
 async def test_fallback_list_tools_rejects_repeated_cursor(monkeypatch):
     client = MCPClient(timeout=2)
 
     @dataclass
     class Page:
         tools: list
-        nextCursor: str | None = "same"
+        next_cursor: str | None = "same"
 
     class FakeSession:
-        async def list_tools(self, *, cursor=None):
+        async def list_tools(self, *, params=None):
             return Page([])
 
     async def legacy_session(_url, operation, *, timeout=None):
@@ -306,7 +358,7 @@ async def test_fallback_call_tool_does_not_list_tools_first(monkeypatch):
 
     @asynccontextmanager
     async def fake_streamable_http_client(_url):
-        yield object(), object(), lambda: "session-id"
+        yield object(), object()
 
     class FakeClientSession:
         def __init__(self, _read, _write):
@@ -376,15 +428,20 @@ async def test_cached_request_delegates_to_transport(monkeypatch):
 
 
 @pytest.mark.asyncio
-async def test_initialize_timeout_terminates_acquired_session(monkeypatch):
+@pytest.mark.usefixtures("sdk_v2_http", "sdk_v2_types")
+@pytest.mark.parametrize("timeout_after_initialize", [False, True])
+async def test_initialize_timeout_terminates_acquired_session(monkeypatch, timeout_after_initialize):
     import sys
     import types
     from contextlib import asynccontextmanager
 
     @asynccontextmanager
-    async def fake_streamable_http_client(_url, *, terminate_on_close=True):
+    async def fake_streamable_http_client(_url, *, http_client, terminate_on_close=True):
         assert terminate_on_close is False
-        yield object(), object(), lambda: "orphan-session"
+        await http_client.receive_session("orphan-session")
+        yield object(), object()
+        if timeout_after_initialize:
+            await asyncio.sleep(10)
 
     class FakeClientSession:
         def __init__(self, _read, _write):
@@ -397,6 +454,8 @@ async def test_initialize_timeout_terminates_acquired_session(monkeypatch):
             return False
 
         async def initialize(self):
+            if timeout_after_initialize:
+                return SimpleNamespace(protocol_version="2025-06-18")
             await asyncio.sleep(10)
 
     mcp_module = types.ModuleType("mcp")
@@ -404,12 +463,9 @@ async def test_initialize_timeout_terminates_acquired_session(monkeypatch):
     mcp_client_package = types.ModuleType("mcp.client")
     streamable_module = types.ModuleType("mcp.client.streamable_http")
     streamable_module.streamable_http_client = fake_streamable_http_client
-    types_module = types.ModuleType("mcp.types")
-    types_module.LATEST_PROTOCOL_VERSION = "2025-11-25"
     monkeypatch.setitem(sys.modules, "mcp", mcp_module)
     monkeypatch.setitem(sys.modules, "mcp.client", mcp_client_package)
     monkeypatch.setitem(sys.modules, "mcp.client.streamable_http", streamable_module)
-    monkeypatch.setitem(sys.modules, "mcp.types", types_module)
 
     client = MCPClient(timeout=0.01)
     terminated = []
@@ -426,4 +482,5 @@ async def test_initialize_timeout_terminates_acquired_session(monkeypatch):
     with pytest.raises(MCPConnectionError, match="initialization timed out"):
         await client.initialize_session("http://127.0.0.1:19400/mcp")
 
-    assert terminated == [("http://127.0.0.1:19400/mcp", "orphan-session", "2025-11-25", 0.01)]
+    expected_version = "2025-06-18" if timeout_after_initialize else "2025-11-25"
+    assert terminated == [("http://127.0.0.1:19400/mcp", "orphan-session", expected_version, 0.01)]

@@ -85,7 +85,7 @@ class MCPClient:
             operation_started = False
             try:
                 async with (
-                    streamable_http_client(url) as (read_stream, write_stream, _get_session_id),
+                    streamable_http_client(url) as (read_stream, write_stream),
                     ClientSession(read_stream, write_stream) as session,
                 ):
                     await session.initialize()
@@ -112,47 +112,47 @@ class MCPClient:
 
     async def initialize_session(self, url: str, *, timeout: float | None = None) -> MCPSessionInfo:
         """Create one persistent server-side MCP session without keeping a client daemon."""
+        import httpx2
         from mcp import ClientSession
         from mcp.client.streamable_http import streamable_http_client
+        from mcp_types.version import LATEST_HANDSHAKE_VERSION
 
         acquired_session_id: str | None = None
+        protocol_version = LATEST_HANDSHAKE_VERSION
+        limit = self.timeout if timeout is None else timeout
+
+        async def capture_session_id(response: httpx2.Response) -> None:
+            nonlocal acquired_session_id
+            # SDK v2 no longer exposes a session-ID getter. Capture the HTTP
+            # header even if initialize() is subsequently cancelled.
+            acquired_session_id = acquired_session_id or response.headers.get("mcp-session-id")
 
         async def run() -> MCPSessionInfo:
-            nonlocal acquired_session_id
+            nonlocal protocol_version
             try:
-                async with streamable_http_client(url, terminate_on_close=False) as (
-                    read_stream,
-                    write_stream,
-                    get_session_id,
+                async with (
+                    httpx2.AsyncClient(timeout=None, event_hooks={"response": [capture_session_id]}) as http_client,
+                    streamable_http_client(url, http_client=http_client, terminate_on_close=False) as streams,
+                    ClientSession(*streams) as session,
                 ):
-                    try:
-                        async with ClientSession(read_stream, write_stream) as session:
-                            result = await session.initialize()
-                            acquired_session_id = get_session_id()
-                            return MCPSessionInfo(
-                                session_id=acquired_session_id,
-                                protocol_version=str(result.protocolVersion),
-                            )
-                    finally:
-                        # The SDK may have received a session ID before initialize()
-                        # completes. Preserve it so a timeout can terminate the orphan.
-                        acquired_session_id = acquired_session_id or get_session_id()
+                    # Keep the stateful, pre-2026 handshake: cached requests
+                    # require a negotiated MCP session, not server/discover.
+                    result = await session.initialize()
+                    protocol_version = result.protocol_version
+                    return MCPSessionInfo(session_id=acquired_session_id, protocol_version=protocol_version)
             except asyncio.CancelledError:
                 raise
             except Exception as exc:
                 raise MCPConnectionError(f"MCP initialization failed for {url}: {exc}") from exc
 
-        limit = self.timeout if timeout is None else timeout
         try:
             return await asyncio.wait_for(run(), timeout=limit)
         except TimeoutError as exc:
             if acquired_session_id:
-                from mcp.types import LATEST_PROTOCOL_VERSION
-
                 await self._cached_transport.terminate_session(
                     url,
                     acquired_session_id,
-                    LATEST_PROTOCOL_VERSION,
+                    protocol_version,
                     timeout=min(1.0, self.health_timeout),
                 )
             raise MCPConnectionError(f"MCP initialization timed out after {limit:g}s for {url}") from exc
@@ -208,13 +208,16 @@ class MCPClient:
                 cursor = next_cursor
 
         async def op(session):
+            from mcp_types import PaginatedRequestParams
+
             tools: list[str] = []
             cursor: str | None = None
             seen_cursors: set[str] = set()
             while True:
-                result = await session.list_tools(cursor=cursor)
+                params = PaginatedRequestParams(cursor=cursor) if cursor is not None else None
+                result = await session.list_tools(params=params)
                 tools.extend(tool.name for tool in result.tools)
-                next_cursor = getattr(result, "nextCursor", None)
+                next_cursor = result.next_cursor
                 if next_cursor is None:
                     return tools
                 if not isinstance(next_cursor, str):
