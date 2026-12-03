@@ -2,19 +2,15 @@ from __future__ import annotations
 
 import asyncio
 import time
-from collections.abc import Awaitable, Callable
 from dataclasses import replace
 from pathlib import Path
-from typing import TypeVar
 
-from .errors import MCPCallError, MCPConnectionError, MCPSessionExpiredError, SerenaToolError, ServerStartError
+from .errors import MCPCallError, MCPConnectionError, MCPSessionExpiredError, ServerStartError
 from .mcp_client import MCPClient, MCPSessionInfo
+from .operation_runner import Operation, OperationRunner, T
 from .server_manager import ServerManager, StartedServer
-from .state import CURRENT_STATE_VERSION, ServerState
+from .state import BACKEND_STATE_VERSION, CURRENT_STATE_VERSION, ServerState
 from .tools import BACKEND_INDEPENDENT_TOOLS, adapt_tool_call, infer_language_backend
-
-T = TypeVar("T")
-Operation = Callable[[ServerState], Awaitable[T]]
 
 
 class _BackendResolutionRequired(Exception):
@@ -68,7 +64,7 @@ class SerenaService:
             mcp_protocol_version=session.protocol_version,
             # State v3 stored either the requested override or the effective
             # backend in the same field. Do not promote that ambiguous value.
-            language_backend=None if state.version < CURRENT_STATE_VERSION else state.language_backend,
+            language_backend=None if state.version < BACKEND_STATE_VERSION else state.language_backend,
             version=CURRENT_STATE_VERSION,
         )
 
@@ -158,6 +154,7 @@ class SerenaService:
                 remaining = max(0.1, started.deadline - time.monotonic())
                 try:
                     state = await self._initialize_existing_server(started.state, timeout=min(5.0, remaining))
+                    state = await self._confirm_started_interface(state)
                     ready = True
                     return state, started
                 except MCPConnectionError:
@@ -170,6 +167,23 @@ class SerenaService:
         finally:
             if not ready:
                 await self.server_manager.abort_start_async(started)
+
+    async def _confirm_started_interface(self, state: ServerState) -> ServerState:
+        names = await self._list_tools_with_state(state)
+        if "serena_repl" in names:
+            raise ServerStartError(
+                "Serena exposed the REPL interface instead of Tools. "
+                "Set agent_interface: tools (or remove the override) in the Serena project configuration, "
+                "then retry. This release does not modify Serena configuration files."
+            )
+        try:
+            backend = infer_language_backend(names)
+        except ValueError:
+            # Raw tools remain usable even if all symbolic tools were disabled.
+            backend = None
+        updated = replace(state, agent_interface="tools", language_backend=backend)
+        updated.save(self.paths.state_file)
+        return updated
 
     async def ensure_server(self, *, probe_existing: bool = True) -> ServerState:
         async with self.server_manager.lifecycle_lock():
@@ -218,39 +232,6 @@ class SerenaService:
             return await self._recover_server(state), False
         return state, started is not None
 
-    async def _recover_and_run(self, state: ServerState, operation: Operation[T]) -> T:
-        state = await self._recover_server(state)
-        return await operation(state)
-
-    async def _refresh_and_run(
-        self,
-        state: ServerState,
-        operation: Operation[T],
-        *,
-        recover_ambiguous: bool,
-    ) -> T:
-        """Refresh an expired session and preserve the caller's retry contract."""
-        try:
-            state = await self.refresh_session(state)
-            return await operation(state)
-        except MCPConnectionError:
-            return await self._recover_and_run(state, operation)
-        except MCPCallError:
-            if not recover_ambiguous:
-                raise
-            return await self._recover_and_run(state, operation)
-
-    async def _retry_ambiguous(self, state: ServerState, operation: Operation[T]) -> T:
-        """Retry a read-only operation once on the live session before recovery."""
-        if self.server_manager.is_live(state):
-            try:
-                return await operation(state)
-            except MCPSessionExpiredError:
-                return await self._refresh_and_run(state, operation, recover_ambiguous=True)
-            except (MCPConnectionError, MCPCallError):
-                pass
-        return await self._recover_and_run(state, operation)
-
     async def _run_operation(
         self,
         operation: Operation[T],
@@ -259,28 +240,15 @@ class SerenaService:
         recover_ambiguous_after_refresh: bool = False,
         initial_state: ServerState | None = None,
     ) -> T:
-        state = initial_state or await self._operation_state()
-        try:
-            return await operation(state)
-        except MCPSessionExpiredError:
-            # Serena returns 404 before dispatch for an unknown session, so the
-            # first retry after refreshing the session is safe even for edits.
-            return await self._refresh_and_run(
-                state,
-                operation,
-                recover_ambiguous=recover_ambiguous_after_refresh,
-            )
-        except SerenaToolError:
-            raise
-        except MCPConnectionError:
-            # The TCP connection never reached the operation phase.
-            return await self._recover_and_run(state, operation)
-        except MCPCallError:
-            # The request may already have executed. Only callers that explicitly
-            # mark the operation retry-safe may repeat an ambiguous request.
-            if not retry_safe:
-                raise
-            return await self._retry_ambiguous(state, operation)
+        runner = OperationRunner(
+            self._operation_state, self._recover_server, self.refresh_session, self.server_manager.is_live
+        )
+        return await runner.run(
+            operation,
+            retry_safe=retry_safe,
+            recover_ambiguous_after_refresh=recover_ambiguous_after_refresh,
+            initial_state=initial_state,
+        )
 
     async def call_tool(self, tool: str, arguments: dict, *, retry_safe: bool = False) -> object:
         """Fast-path one raw Serena tool call, recovering once when retrying is safe."""
@@ -295,7 +263,7 @@ class SerenaService:
         return first.pid == second.pid and first.process_identity == second.process_identity and first.url == second.url
 
     async def _resolve_language_backend_locked(self, state: ServerState) -> tuple[ServerState, str]:
-        if state.version >= CURRENT_STATE_VERSION and state.language_backend is not None:
+        if state.version >= BACKEND_STATE_VERSION and state.language_backend is not None:
             return state, state.language_backend
         tool_names = await self._list_tools_with_state(state)
         language_backend = infer_language_backend(tool_names)

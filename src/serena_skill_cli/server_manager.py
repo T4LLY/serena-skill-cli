@@ -10,8 +10,8 @@ from .errors import ServerStartError
 from .locking import FileLock
 from .paths import ProjectPaths
 from .ports import allocate_port, is_listening
-from .process import process_alive, process_identity, spawn_server, stop_process
-from .state import CURRENT_STATE_VERSION, SUPPORTED_STATE_VERSIONS, ServerState, remove_state
+from .process import process_alive, process_identity, spawn_server, stop_process, supports_agent_interface
+from .state import BACKEND_STATE_VERSION, SUPPORTED_STATE_VERSIONS, ServerState, remove_state
 
 
 @dataclass(frozen=True)
@@ -78,13 +78,14 @@ class ServerManager:
             state.version not in SUPPORTED_STATE_VERSIONS
             or not self.same_project(state)
             or state.context != self.context
+            or state.agent_interface != "tools"
         ):
             return False
         # Before state v4, language_backend mixed the requested override with
         # the backend Serena actually exposed. Restart once rather than reuse
         # an ambiguous legacy server for an explicit override.
         return self.language_backend is None or (
-            state.version >= CURRENT_STATE_VERSION and state.language_backend_override == self.language_backend
+            state.version >= BACKEND_STATE_VERSION and state.language_backend_override == self.language_backend
         )
 
     def inspect(self) -> ServerInspection:
@@ -135,6 +136,10 @@ class ServerManager:
         identity: str | None = None
         listening = False
         try:
+            # Launcher inspection can involve uv resolving the executable. Do not hold the global port lock.
+            agent_interface_supported = await asyncio.to_thread(
+                supports_agent_interface, self.project, self.serena_command, timeout=self.startup_timeout
+            )
             global_lock = self.paths.root / "ports.lock"
             async with FileLock(global_lock, timeout=self.startup_timeout):
                 port = allocate_port(self.project)
@@ -145,6 +150,7 @@ class ServerManager:
                     self.paths.log_file,
                     command=self.serena_command,
                     language_backend=self.language_backend,
+                    agent_interface_supported=agent_interface_supported,
                 )
                 for attempt in range(3):
                     if proc.poll() is not None:
@@ -169,6 +175,7 @@ class ServerManager:
                     process_identity=identity,
                     language_backend=None,
                     language_backend_override=self.language_backend,
+                    agent_interface=None,
                 )
                 state.save(self.paths.state_file)
                 deadline = time.monotonic() + self.startup_timeout

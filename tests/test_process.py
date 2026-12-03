@@ -84,3 +84,37 @@ def test_server_command_omits_language_backend_when_unspecified(tmp_path: Path):
     cmd = build_server_command(tmp_path, 19401, "ide", "serena")
 
     assert "--language-backend" not in cmd
+
+
+@pytest.mark.parametrize("modern", [False, True])
+def test_detect_agent_interface_option_and_build_compatible_command(tmp_path, monkeypatch, modern):
+    import subprocess
+
+    output = b"Options:\n  --transport [stdio|streamable-http]\n"
+    if modern:
+        output += b"  --agent-interface [tools|REPL]\n"
+
+    def run(args, **kwargs):
+        assert args == ["serena", "start-mcp-server", "--help"]
+        assert kwargs["cwd"] == str(tmp_path)
+        return subprocess.CompletedProcess(args, 0, stdout=output)
+
+    monkeypatch.setattr(process_module.subprocess, "run", run)
+    supported = process_module.supports_agent_interface(tmp_path, "serena")
+    command = build_server_command(tmp_path, 19400, "ide", "serena", supports_agent_interface=supported)
+    assert supported is modern
+    assert ("--agent-interface" in command) is modern
+    if modern:
+        assert command[command.index("--agent-interface") + 1] == "tools"
+
+
+def test_agent_interface_probe_failure_does_not_fall_back_to_legacy(tmp_path, monkeypatch):
+    import subprocess
+
+    from serena_skill_cli.errors import ServerStartError
+
+    monkeypatch.setattr(
+        process_module.subprocess, "run", lambda *args, **kwargs: subprocess.CompletedProcess([], 1, stdout=b"failed")
+    )
+    with pytest.raises(ServerStartError, match="Could not inspect Serena startup options"):
+        process_module.supports_agent_interface(tmp_path, "serena")

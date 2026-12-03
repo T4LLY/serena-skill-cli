@@ -17,6 +17,8 @@ Each project gets one automatically managed Serena server. The CLI stores PID/po
 - Python 3.11-3.14
 - Serena installed and initialized
 - `serena` available on PATH (or set `SERENA_SKILL_SERENA_COMMAND`)
+- Serena 1.x and 2.x classic Tools interface. On a cold start the CLI inspects `start-mcp-server --help` and explicitly selects `--agent-interface tools` when available. The effective interface is checked through `tools/list` at cold start. A project-level `agent_interface: REPL` can override the CLI option in Serena 2.x; in that case set it to `tools` or remove the override yourself. The CLI does not rewrite your Serena configuration. REPL is not used in this release.
+- State files without a recorded agent interface remain readable, but the next operation replaces the old managed server once, using the existing PID-ownership checks. Warm calls add no capability probe or MCP round trip.
 
 Current Serena installation:
 

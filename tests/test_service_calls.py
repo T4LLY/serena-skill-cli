@@ -434,7 +434,7 @@ async def test_config_driven_backend_is_discovered_once_and_persisted(tmp_path: 
     persisted = ServerState.load(service.paths.state_file)
     assert persisted is not None
     assert persisted.language_backend == "JetBrains"
-    assert persisted.version == 4
+    assert persisted.version == 5
 
 
 @pytest.mark.asyncio
@@ -544,5 +544,5 @@ async def test_v3_backend_value_is_rediscovered_before_wrapped_dispatch(tmp_path
     assert client.list_calls == 1
     persisted = ServerState.load(service.paths.state_file)
     assert persisted is not None
-    assert persisted.version == 4
+    assert persisted.version == 5
     assert persisted.language_backend == "LSP"

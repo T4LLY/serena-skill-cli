@@ -145,6 +145,11 @@ async def test_global_port_lock_is_released_before_mcp_initialization(tmp_path: 
     service.client = InitializingClient()
     monkeypatch.setattr(server_manager_module, "FileLock", RecordingLock)
     monkeypatch.setattr(server_manager_module, "allocate_port", lambda _project: 19400)
+    def inspect_launcher(*_args, **_kwargs):
+        assert global_lock not in active_locks
+        return True
+
+    monkeypatch.setattr(server_manager_module, "supports_agent_interface", inspect_launcher)
     monkeypatch.setattr(server_manager_module, "spawn_server", lambda *_args, **_kwargs: FakeProc())
     monkeypatch.setattr(server_manager_module, "process_identity", lambda _pid: "proc-456")
     monkeypatch.setattr(server_manager_module, "is_listening", lambda _port: True)
@@ -152,7 +157,9 @@ async def test_global_port_lock_is_released_before_mcp_initialization(tmp_path: 
     state = await service.ensure_server()
 
     assert state.pid == 456
+    assert state.agent_interface == "tools"
     assert service.client.initialize_calls == 1
+    assert service.client.list_calls == 1
 
 
 @pytest.mark.asyncio
@@ -170,6 +177,7 @@ async def test_ensure_server_cleans_up_when_initial_state_save_fails(tmp_path: P
             return None
 
     monkeypatch.setattr(server_manager_module, "allocate_port", lambda _project: 19400)
+    monkeypatch.setattr(server_manager_module, "supports_agent_interface", lambda *_args, **_kwargs: True)
     monkeypatch.setattr(server_manager_module, "spawn_server", lambda *_args, **_kwargs: FakeProc())
     monkeypatch.setattr(server_manager_module, "process_identity", lambda _pid: "proc-456")
     monkeypatch.setattr(server_manager_module, "stop_process", lambda *args, **kwargs: stopped.append((args, kwargs)))
@@ -226,6 +234,7 @@ async def test_start_refuses_to_persist_state_without_process_identity(tmp_path:
             return None
 
     monkeypatch.setattr(server_manager_module, "allocate_port", lambda _project: 19400)
+    monkeypatch.setattr(server_manager_module, "supports_agent_interface", lambda *_args, **_kwargs: True)
     monkeypatch.setattr(server_manager_module, "spawn_server", lambda *_args, **_kwargs: FakeProc())
     monkeypatch.setattr(server_manager_module, "process_identity", lambda _pid: None)
     monkeypatch.setattr(server_manager_module, "stop_process", lambda *args, **kwargs: stopped.append((args, kwargs)))
@@ -261,6 +270,7 @@ async def test_start_rejects_foreign_listener_when_child_loses_bind_race(tmp_pat
 
     proc = LosingProc()
     monkeypatch.setattr(server_manager_module, "allocate_port", lambda _project: 19400)
+    monkeypatch.setattr(server_manager_module, "supports_agent_interface", lambda *_args, **_kwargs: True)
     monkeypatch.setattr(server_manager_module, "spawn_server", lambda *_args, **_kwargs: proc)
     monkeypatch.setattr(server_manager_module, "process_identity", lambda _pid: "proc-789")
     monkeypatch.setattr(server_manager_module, "is_listening", lambda _port: True)
@@ -289,6 +299,7 @@ async def test_start_rolls_back_only_new_server_when_backend_inference_fails(tmp
             return None
 
     monkeypatch.setattr(server_manager_module, "allocate_port", lambda _project: 19400)
+    monkeypatch.setattr(server_manager_module, "supports_agent_interface", lambda *_args, **_kwargs: True)
     monkeypatch.setattr(server_manager_module, "spawn_server", lambda *_args, **_kwargs: FakeProc())
     monkeypatch.setattr(server_manager_module, "process_identity", lambda _pid: "proc-456")
     monkeypatch.setattr(server_manager_module, "is_listening", lambda _port: True)
@@ -317,6 +328,7 @@ async def test_restart_keeps_healthy_server_when_backend_inference_fails(tmp_pat
             return None
 
     monkeypatch.setattr(server_manager_module, "allocate_port", lambda _project: 19400)
+    monkeypatch.setattr(server_manager_module, "supports_agent_interface", lambda *_args, **_kwargs: True)
     monkeypatch.setattr(server_manager_module, "spawn_server", lambda *_args, **_kwargs: FakeProc())
     monkeypatch.setattr(server_manager_module, "process_identity", lambda _pid: "proc-456")
     monkeypatch.setattr(server_manager_module, "is_listening", lambda _port: True)
@@ -401,3 +413,97 @@ def test_unspecified_backend_can_reuse_config_driven_state(tmp_path: Path, monke
     state = cached_state(project, language_backend="JetBrains")
 
     assert service.server_manager.state_matches(state) is True
+
+
+@pytest.mark.asyncio
+async def test_cold_start_rejects_effective_repl_and_removes_owned_process(tmp_path, monkeypatch):
+    monkeypatch.setenv("SERENA_SKILL_STATE_DIR", str(tmp_path / "state"))
+    service = SerenaService(tmp_path)
+    service.client = FakeClient(tool_names=["serena_repl", "initial_instructions"])
+    stopped = []
+
+    class FakeProc:
+        pid = 456
+
+        def poll(self):
+            return None
+
+    monkeypatch.setattr(server_manager_module, "allocate_port", lambda _project: 19400)
+    monkeypatch.setattr(server_manager_module, "supports_agent_interface", lambda *_args, **_kwargs: True)
+    monkeypatch.setattr(server_manager_module, "spawn_server", lambda *_args, **_kwargs: FakeProc())
+    monkeypatch.setattr(server_manager_module, "process_identity", lambda _pid: "proc-456")
+    monkeypatch.setattr(server_manager_module, "is_listening", lambda _port: True)
+    monkeypatch.setattr(server_manager_module, "stop_process", lambda *args, **kwargs: stopped.append((args, kwargs)))
+
+    with pytest.raises(ServerStartError, match="agent_interface: tools"):
+        await service.call_tool("find_symbol", {"name_path_pattern": "Foo"})
+
+    assert service.client.tool_calls == 0
+    assert service.client.list_calls == 1
+    assert stopped == [((456,), {"expected_identity": "proc-456"})]
+    assert not service.paths.state_file.exists()
+
+
+def test_unverified_legacy_interface_requires_replacement(tmp_path):
+    from dataclasses import replace
+
+    service = SerenaService(tmp_path)
+    state = cached_state(tmp_path)
+    assert service.server_manager.state_matches(state)
+    assert not service.server_manager.state_matches(replace(state, version=4, agent_interface=None))
+    assert not service.server_manager.state_matches(replace(state, agent_interface="REPL"))
+
+
+@pytest.mark.asyncio
+async def test_legacy_interface_migration_restarts_once_and_keeps_warm_path(tmp_path, monkeypatch):
+    import json
+
+    monkeypatch.setenv("SERENA_SKILL_STATE_DIR", str(tmp_path / "state"))
+    service = SerenaService(tmp_path)
+    service.client = FakeClient(tool_names=["find_symbol"])
+    cached_state(tmp_path).save(service.paths.state_file)
+    data = json.loads(service.paths.state_file.read_text())
+    data.pop("agent_interface")
+    data["version"] = 4
+    service.paths.state_file.write_text(json.dumps(data))
+    stopped = []
+    probes = []
+    spawns = []
+
+    class FakeProc:
+        pid = 456
+
+        def poll(self):
+            return None
+
+    def inspect(*args, **kwargs):
+        probes.append(True)
+        return True
+
+    def spawn(*args, **kwargs):
+        assert kwargs["agent_interface_supported"] is True
+        spawns.append(True)
+        return FakeProc()
+
+    monkeypatch.setattr(server_manager_module, "supports_agent_interface", inspect)
+    monkeypatch.setattr(server_manager_module, "spawn_server", spawn)
+    monkeypatch.setattr(server_manager_module, "allocate_port", lambda _project: 19401)
+    monkeypatch.setattr(server_manager_module, "process_alive", lambda pid: pid in (123, 456))
+    monkeypatch.setattr(server_manager_module, "process_identity", lambda pid: f"proc-{pid}")
+    monkeypatch.setattr(server_manager_module, "is_listening", lambda _port: True)
+    monkeypatch.setattr(server_manager_module, "stop_process", lambda *args, **kwargs: stopped.append((args, kwargs)))
+
+    for _ in range(2):
+        result = await service.call_wrapped_tool("find_symbol", {"name_path_pattern": "Foo"}, retry_safe=True)
+        assert result["tool"] == "find_symbol"
+
+    assert stopped == [((123,), {"expected_identity": "proc-123"})]
+    assert len(probes) == len(spawns) == 1
+    assert service.client.initialize_calls == service.client.list_calls == 1
+    assert service.client.ready_calls == 0
+    assert service.client.tool_calls == 2
+    persisted = ServerState.load(service.paths.state_file)
+    assert persisted is not None
+    assert persisted.pid == 456
+    assert persisted.agent_interface == "tools"
+    assert persisted.version == 5

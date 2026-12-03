@@ -166,7 +166,7 @@ def test_language_backend_round_trip(tmp_path: Path):
 
     assert loaded == state
     assert loaded is not None
-    assert loaded.version == 4
+    assert loaded.version == 5
     assert loaded.language_backend == "LSP"
     assert loaded.language_backend_override == "JetBrains"
 
@@ -190,4 +190,33 @@ def test_invalid_language_backend_override_is_treated_as_missing(tmp_path: Path)
         encoding="utf-8",
     )
 
+    assert ServerState.load(path) is None
+
+
+def test_legacy_state_without_interface_remains_readable_but_unverified(tmp_path):
+    path = tmp_path / "state.json"
+    path.write_text(
+        '{"project":"/repo","pid":12,"port":19400,"url":"http://127.0.0.1:19400/mcp",'
+        '"context":"ide","started_at":1.0,"version":4,"language_backend":"LSP"}',
+        encoding="utf-8",
+    )
+    state = ServerState.load(path)
+    assert state is not None
+    assert state.version == 4
+    assert state.agent_interface is None
+    assert state.language_backend == "LSP"
+
+
+@pytest.mark.parametrize("interface", ["wrong", 12, []])
+def test_invalid_agent_interface_is_rejected(tmp_path, interface):
+    import json
+
+    path = tmp_path / "state.json"
+    state = ServerState(
+        project="/repo", pid=12, port=19400, url="http://127.0.0.1:19400/mcp", context="ide", started_at=1.0
+    )
+    state.save(path)
+    data = json.loads(path.read_text())
+    data["agent_interface"] = interface
+    path.write_text(json.dumps(data))
     assert ServerState.load(path) is None

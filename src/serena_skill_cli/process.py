@@ -1,12 +1,15 @@
 from __future__ import annotations
 
 import os
+import re
 import shlex
 import signal
 import subprocess
 import time
 from collections.abc import Callable
 from pathlib import Path
+
+from .errors import ServerStartError
 
 
 def _windows_split_command(value: str) -> list[str]:
@@ -47,6 +50,8 @@ def build_server_command(
     context: str,
     command: str | None = None,
     language_backend: str | None = None,
+    *,
+    supports_agent_interface: bool = False,
 ) -> list[str]:
     result = [
         *parse_serena_command(command),
@@ -70,6 +75,8 @@ def build_server_command(
     ]
     if language_backend is not None:
         result.extend(["--language-backend", language_backend])
+    if supports_agent_interface:
+        result.extend(["--agent-interface", "tools"])
     return result
 
 
@@ -89,6 +96,30 @@ def _windows_startupinfo():
     return startupinfo
 
 
+def supports_agent_interface(project: Path, command: str | None = None, *, timeout: float = 120.0) -> bool:
+    """Probe the actual launcher only on cold start; Serena 1.x lacks this option."""
+    kwargs: dict = {}
+    if os.name == "nt":
+        kwargs.update(creationflags=_windows_creationflags(), startupinfo=_windows_startupinfo())
+    try:
+        result = subprocess.run(
+            [*parse_serena_command(command), "start-mcp-server", "--help"],
+            cwd=str(project),
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.STDOUT,
+            timeout=timeout,
+            check=False,
+            **kwargs,
+        )
+    except (OSError, subprocess.SubprocessError) as exc:
+        raise ServerStartError(f"Could not inspect Serena startup options: {exc}") from exc
+    help_text = result.stdout.decode("utf-8", errors="replace")
+    if result.returncode != 0 or "--transport" not in help_text:
+        raise ServerStartError(f"Could not inspect Serena startup options: {help_text[-2000:]}")
+    return re.search(r"(?m)^\s*--agent-interface(?:\s|=|$)", help_text) is not None
+
+
 def spawn_server(
     project: Path,
     port: int,
@@ -96,7 +127,19 @@ def spawn_server(
     log_file: Path,
     command: str | None = None,
     language_backend: str | None = None,
+    *,
+    agent_interface_supported: bool | None = None,
 ) -> subprocess.Popen:
+    if agent_interface_supported is None:
+        agent_interface_supported = supports_agent_interface(project, command)
+    command_line = build_server_command(
+        project,
+        port,
+        context,
+        command,
+        language_backend,
+        supports_agent_interface=agent_interface_supported,
+    )
     log_file.parent.mkdir(parents=True, exist_ok=True)
     # Keep only the current server run. This prevents an unattended daemon from
     # growing the log indefinitely across restarts.
@@ -116,7 +159,7 @@ def spawn_server(
     else:
         kwargs["start_new_session"] = True
     try:
-        proc = subprocess.Popen(build_server_command(project, port, context, command, language_backend), **kwargs)
+        proc = subprocess.Popen(command_line, **kwargs)
     except Exception:
         log.close()
         raise

@@ -23,9 +23,11 @@ async def test_real_serena_cached_session_survives_across_cli_style_calls(tmp_pa
     try:
         state = await service.ensure_server()
         assert state.has_cached_session
+        assert state.agent_interface == "tools"
         first_session = state.mcp_session_id
 
         tools = await service.list_tools()
+        assert "serena_repl" not in tools
         assert "find_symbol" in tools
         assert "get_symbols_overview" in tools
 
@@ -60,5 +62,6 @@ async def test_real_serena_cached_session_survives_across_cli_style_calls(tmp_pa
         persisted_after = ServerState.load(service.paths.state_file)
         assert persisted_after is not None
         assert persisted_after.mcp_session_id == first_session
+        assert persisted_after.agent_interface == "tools"
     finally:
         service.stop()

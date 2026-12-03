@@ -54,6 +54,7 @@ async def test_identityless_legacy_state_is_replaced_without_killing_unknown_pid
 
     monkeypatch.setattr(server_manager_module, "process_alive", lambda pid: pid in {123, 456})
     monkeypatch.setattr(server_manager_module, "allocate_port", lambda _project: 19401)
+    monkeypatch.setattr(server_manager_module, "supports_agent_interface", lambda *_args, **_kwargs: True)
     monkeypatch.setattr(server_manager_module, "spawn_server", lambda *_args, **_kwargs: FakeProc())
     monkeypatch.setattr(server_manager_module, "process_identity", lambda pid: "proc-456" if pid == 456 else None)
     monkeypatch.setattr(server_manager_module, "is_listening", lambda port: port == 19401)

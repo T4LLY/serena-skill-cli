@@ -6,8 +6,9 @@ import time
 from dataclasses import asdict, dataclass
 from pathlib import Path
 
-CURRENT_STATE_VERSION = 4
-SUPPORTED_STATE_VERSIONS = frozenset({1, 2, 3, CURRENT_STATE_VERSION})
+CURRENT_STATE_VERSION = 5
+BACKEND_STATE_VERSION = 4
+SUPPORTED_STATE_VERSIONS = frozenset({1, 2, 3, 4, CURRENT_STATE_VERSION})
 
 
 @dataclass(frozen=True)
@@ -24,6 +25,7 @@ class ServerState:
     language_backend: str | None = None
     language_backend_override: str | None = None
     version: int = CURRENT_STATE_VERSION
+    agent_interface: str | None = "tools"
 
     @property
     def has_cached_session(self) -> bool:
@@ -45,6 +47,8 @@ class ServerState:
             data = json.loads(text)
             if not isinstance(data, dict) or "version" not in data:
                 return None
+            # Older releases never recorded the interface. Do not assume Tools.
+            data.setdefault("agent_interface", None)
             state = cls(**data)
         except (json.JSONDecodeError, TypeError, ValueError):
             return None
@@ -68,6 +72,10 @@ class ServerState:
                     type(state.language_backend_override) is str
                     and state.language_backend_override in {"LSP", "JetBrains"}
                 )
+            )
+            and (
+                state.agent_interface is None
+                or (type(state.agent_interface) is str and state.agent_interface in ("tools", "REPL"))
             )
             and type(state.version) is int
         ):
