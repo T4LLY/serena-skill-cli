@@ -136,6 +136,8 @@ def build_parser() -> argparse.ArgumentParser:
     tool = sub.add_parser("tool", help="Escape hatch for Serena tools not wrapped by this CLI.")
     tools = tool.add_subparsers(dest="tool_command", required=True)
     tools.add_parser("list")
+    p = tools.add_parser("info", help="Return the advertised contract of one tool.")
+    p.add_argument("name")
     p = tools.add_parser("call")
     p.add_argument("name")
     p.add_argument("--args-json", default="{}", help="JSON object passed as tool arguments.")
@@ -168,7 +170,7 @@ async def _run_async(ns) -> object:
     if ns.command == "repl" and interface != "REPL":
         raise ValueError("repl exec requires the REPL interface")
     if interface == "REPL" and ns.command == "tool":
-        raise ValueError("tool list/call requires the Tools interface; use repl exec for REPL APIs")
+        raise ValueError("tool list/info/call requires the Tools interface; use repl exec for REPL APIs")
     service_class = ReplService if interface == "REPL" else SerenaService
     service = service_class(
         project,
@@ -212,6 +214,8 @@ async def _run_async(ns) -> object:
         if ns.tool_command == "list":
             result = await service.list_tools()
             return result
+        if ns.tool_command == "info":
+            return await service.tool_info(ns.name)
         try:
             arguments = json.loads(ns.args_json)
         except json.JSONDecodeError as exc:

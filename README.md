@@ -86,9 +86,23 @@ LSP and JetBrains share `s.edit` for body replacement and insertion, and use
 JetBrains diagnostics restriction still applies. JetBrains wildcard-only search
 has a classic-tool-specific overview fallback, so the REPL wrapper rejects it;
 use `symbol overview` explicitly or keep the Tools interface. Disabled upstream
-facade methods remain disabled. `tool list/call` is Tools-only; discover REPL
+facade methods remain disabled. `tool list/info/call` is Tools-only; discover REPL
 capabilities through `s.info(...)`. Both server processes can access the same
 project; avoid concurrent conflicting edits.
+
+All high-level symbol edits require a nonblank symbol and file path; rename also
+requires a nonblank new name. Inputs are not trimmed or rewritten. `safe-delete`
+may return a normal result describing refusal because references exist; inspect
+its result and verify the file before considering the edit successful. Exit code
+zero is not a guarantee that a mutation occurred.
+
+Released Serena 2.1.0 disables automatic per-edit diagnostics in classic Tools
+(`EditingToolWithDiagnostics.ENABLE_DIAGNOSTICS = False`). The REPL edit facade
+also does not collect them. Do not infer a clean diagnostic report from either
+interface's success message. Run explicit LSP diagnostics before/after edits when
+needed, or the optional JetBrains inspections via Tools if enabled. Custom builds
+that enable automatic diagnostics are not equivalent to REPL in this respect;
+use Tools explicitly for that behavior. No extra diagnostics requests are injected.
 
 ### Batching and measurement
 
@@ -216,8 +230,16 @@ New/optional Serena tools can be used without waiting for a wrapper release:
 
 ```powershell
 serena-cli --pretty tool list
+serena-cli --pretty tool info get_symbols_overview
 serena-cli tool call get_current_config --args-json '{}'
 ```
+
+`tool list` still returns only tool names. `tool info NAME` returns the matching
+advertised MCP tool object (including description, inputSchema, outputSchema and
+annotations when present); an unadvertised name is an error. Inspect the contract
+before a raw call; advertising does not guarantee permission to execute a tool.
+Raw calls preserve upstream semantics and are not subject to the high-level symbol
+edit guard (JetBrains raw safe-delete may target files/directories).
 
 The high-level Skills intentionally do not advertise all tools, preserving progressive disclosure.
 

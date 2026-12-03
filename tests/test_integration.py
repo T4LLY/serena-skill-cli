@@ -30,6 +30,11 @@ async def test_real_serena_cached_session_survives_across_cli_style_calls(tmp_pa
         # Force the SDK path (no cached ID) as well as the normal warm transport.
         sdk_client = MCPClient(timeout=60)
         assert "find_symbol" in await sdk_client.list_tools(state.url)
+        sdk_contract = await sdk_client.tool_info(state.url, "find_symbol")
+        cached_contract = await service.tool_info("find_symbol")
+        assert sdk_contract["name"] == cached_contract["name"] == "find_symbol"
+        assert sdk_contract["inputSchema"] == cached_contract["inputSchema"]
+        assert "name_path_pattern" in cached_contract["inputSchema"]["properties"]
         sdk_overview = await sdk_client.call_tool(
             state.url, "get_symbols_overview", {"relative_path": "sample.py", "depth": -1, "max_answer_chars": -1}
         )

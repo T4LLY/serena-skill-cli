@@ -6,6 +6,7 @@ from collections.abc import Callable
 from dataclasses import replace
 from pathlib import Path
 
+from .edit_contract import validate_symbol_edit
 from .errors import MCPCallError, MCPConnectionError, MCPSessionExpiredError, ReplSessionLostError, ServerStartError
 from .repl_commands import build_wrapped_cell, decode_wrapped_result
 from .service import SerenaService
@@ -135,6 +136,7 @@ class ReplService(SerenaService):
         return await self._execute_cell(lambda _state: code)
 
     async def call_wrapped_tool(self, tool: str, arguments: dict, *, retry_safe: bool = False) -> object:
+        validate_symbol_edit(tool, arguments)
         # All REPL cells retain the conservative no-ambiguous-replay policy,
         # even when the high-level operation would be read-only in Tools.
         result = await self._execute_cell(

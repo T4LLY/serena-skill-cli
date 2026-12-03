@@ -80,7 +80,7 @@ async def test_wrapped_mutation_does_not_retry_dispatch_mcp_error(tmp_path: Path
     service.client = client
 
     with pytest.raises(MCPCallError, match="response lost"):
-        await service.call_wrapped_tool("rename_symbol", {"name_path": "Foo", "new_name": "Bar"})
+        await service.call_wrapped_tool("rename_symbol", {"name_path": "Foo", "new_name": "Bar", "relative_path": "a.py"})
 
     assert client.tool_calls == 1
     assert client.list_calls == 0

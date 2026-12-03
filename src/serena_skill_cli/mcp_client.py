@@ -5,7 +5,7 @@ import json
 from dataclasses import dataclass
 from typing import Any
 
-from .errors import MCPCallError, MCPConnectionError, MCPSessionExpiredError, SerenaToolError
+from .errors import MCPCallError, MCPConnectionError, MCPSessionExpiredError, SerenaToolError, ToolUnavailableError
 from .mcp_transport import CachedMCPTransport
 
 
@@ -176,16 +176,17 @@ class MCPClient:
             timeout=self.timeout if timeout is None else timeout,
         )
 
-    async def list_tools(
+    async def _collect_tools(
         self,
         url: str,
         *,
         session_id: str | None = None,
         protocol_version: str | None = None,
         timeout: float | None = None,
-    ) -> list[str]:
+        details: bool = False,
+    ) -> list[dict[str, Any]]:
         if session_id and protocol_version:
-            tools: list[str] = []
+            tools: list[dict[str, Any]] = []
             cursor: str | None = None
             seen_cursors: set[str] = set()
             while True:
@@ -195,7 +196,8 @@ class MCPClient:
                 )
                 page_tools = result.get("tools", []) if isinstance(result, dict) else []
                 tools.extend(
-                    tool["name"] for tool in page_tools if isinstance(tool, dict) and isinstance(tool.get("name"), str)
+                    (tool if details else {"name": tool["name"]})
+                    for tool in page_tools if isinstance(tool, dict) and isinstance(tool.get("name"), str)
                 )
                 next_cursor = result.get("nextCursor") if isinstance(result, dict) else None
                 if next_cursor is None:
@@ -210,13 +212,16 @@ class MCPClient:
         async def op(session):
             from mcp_types import PaginatedRequestParams
 
-            tools: list[str] = []
+            tools: list[dict[str, Any]] = []
             cursor: str | None = None
             seen_cursors: set[str] = set()
             while True:
                 params = PaginatedRequestParams(cursor=cursor) if cursor is not None else None
                 result = await session.list_tools(params=params)
-                tools.extend(tool.name for tool in result.tools)
+                tools.extend(
+                    tool.model_dump(mode="json", by_alias=True, exclude_none=True) if details else {"name": tool.name}
+                    for tool in result.tools
+                )
                 next_cursor = result.next_cursor
                 if next_cursor is None:
                     return tools
@@ -228,6 +233,36 @@ class MCPClient:
                 cursor = next_cursor
 
         return await self._legacy_session(url, op, timeout=timeout)
+
+    async def list_tools(
+        self,
+        url: str,
+        *,
+        session_id: str | None = None,
+        protocol_version: str | None = None,
+        timeout: float | None = None,
+    ) -> list[str]:
+        tools = await self._collect_tools(
+            url, session_id=session_id, protocol_version=protocol_version, timeout=timeout
+        )
+        return [tool["name"] for tool in tools]
+
+    async def tool_info(
+        self,
+        url: str,
+        name: str,
+        *,
+        session_id: str | None = None,
+        protocol_version: str | None = None,
+        timeout: float | None = None,
+    ) -> dict[str, Any]:
+        tools = await self._collect_tools(
+            url, session_id=session_id, protocol_version=protocol_version, timeout=timeout, details=True
+        )
+        for tool in tools:
+            if tool["name"] == name:
+                return tool
+        raise ToolUnavailableError(f"Tool {name!r} is not advertised by the active Serena Tools server")
 
     async def is_ready(
         self,

@@ -5,6 +5,7 @@ import time
 from dataclasses import replace
 from pathlib import Path
 
+from .edit_contract import validate_symbol_edit
 from .errors import MCPCallError, MCPConnectionError, MCPSessionExpiredError, ServerStartError
 from .mcp_client import MCPClient, MCPSessionInfo
 from .operation_runner import Operation, OperationRunner, T
@@ -316,6 +317,7 @@ class SerenaService:
                 continue
 
     async def call_wrapped_tool(self, tool: str, arguments: dict, *, retry_safe: bool = False) -> object:
+        validate_symbol_edit(tool, arguments)
         if tool in BACKEND_INDEPENDENT_TOOLS:
             return await self.call_tool(tool, arguments, retry_safe=retry_safe)
 
@@ -377,6 +379,20 @@ class SerenaService:
             self._list_tools_with_state,
             retry_safe=True,
             recover_ambiguous_after_refresh=True,
+        )
+
+    async def tool_info(self, name: str) -> dict:
+        async def operation(state: ServerState) -> dict:
+            return await self.client.tool_info(
+                state.url,
+                name,
+                session_id=state.mcp_session_id,
+                protocol_version=state.mcp_protocol_version,
+                timeout=self._tool_timeout(state),
+            )
+
+        return await self._run_operation(
+            operation, retry_safe=True, recover_ambiguous_after_refresh=True
         )
 
     def _same_project(self, state: ServerState) -> bool:

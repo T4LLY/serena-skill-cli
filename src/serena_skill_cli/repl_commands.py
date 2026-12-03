@@ -4,6 +4,7 @@ from __future__ import annotations
 import json
 from typing import Any
 
+from .edit_contract import validate_symbol_edit
 from .errors import SerenaToolError, ToolUnavailableError
 from .tools import BACKEND_INDEPENDENT_TOOLS, adapt_tool_call
 
@@ -25,6 +26,7 @@ _JB_METHODS = {
 
 def build_wrapped_cell(tool: str, arguments: dict[str, Any], backend: str | None) -> str:
     """Produce an expression only; do not bind names in the user's REPL namespace."""
+    validate_symbol_edit(tool, arguments)
     if tool in BACKEND_INDEPENDENT_TOOLS:
         facade, method, args, represent = "edit", tool, dict(arguments), False
     else:
@@ -62,8 +64,6 @@ def build_wrapped_cell(tool: str, arguments: dict[str, Any], backend: str | None
         raise ToolUnavailableError("Wildcard-only JetBrains search requires Tools; use --agent-interface tools")
     if facade == "jb" and method == "safe_delete":
         # Explicitly keep safe mode even if upstream defaults change.
-        if not args.get("name_path"):
-            raise ValueError("JetBrains safe-delete requires a nonempty symbol name")
         args.update(delete_even_if_used=False, propagate=False)
 
     # ascii() creates Python literals, including escaped quotes, newlines and

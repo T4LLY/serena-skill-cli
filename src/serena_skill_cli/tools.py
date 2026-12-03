@@ -3,6 +3,8 @@ from __future__ import annotations
 import re
 from typing import Any
 
+from .edit_contract import validate_symbol_edit
+
 LANGUAGE_BACKENDS = ("LSP", "JetBrains")
 BACKEND_INDEPENDENT_TOOLS = frozenset({"replace_symbol_body", "insert_before_symbol", "insert_after_symbol"})
 
@@ -94,16 +96,21 @@ def diagnostics_args(ns) -> tuple[str, dict[str, Any]]:
 
 def edit_args(ns) -> tuple[str, dict[str, Any]]:
     if ns.edit_command == "rename":
-        return "rename_symbol", {"name_path": ns.name, "relative_path": ns.path, "new_name": ns.new_name}
-    if ns.edit_command == "safe-delete":
-        return "safe_delete_symbol", {"name_path_pattern": ns.name, "relative_path": ns.path}
-    body = _read_body(ns)
-    mapping = {
-        "replace-body": "replace_symbol_body",
-        "insert-before": "insert_before_symbol",
-        "insert-after": "insert_after_symbol",
-    }
-    return mapping[ns.edit_command], {"name_path": ns.name, "relative_path": ns.path, "body": body}
+        tool = "rename_symbol"
+        args = {"name_path": ns.name, "relative_path": ns.path, "new_name": ns.new_name}
+    elif ns.edit_command == "safe-delete":
+        tool = "safe_delete_symbol"
+        args = {"name_path_pattern": ns.name, "relative_path": ns.path}
+    else:
+        mapping = {
+            "replace-body": "replace_symbol_body",
+            "insert-before": "insert_before_symbol",
+            "insert-after": "insert_after_symbol",
+        }
+        tool = mapping[ns.edit_command]
+        args = {"name_path": ns.name, "relative_path": ns.path, "body": _read_body(ns)}
+    validate_symbol_edit(tool, args)
+    return tool, args
 
 
 def infer_language_backend(tool_names: list[str]) -> str:
