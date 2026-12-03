@@ -56,7 +56,7 @@ def build_parser() -> argparse.ArgumentParser:
     )
     parser.add_argument(
         "--agent-interface", choices=("tools", "REPL"),
-        help="Select the managed server for lifecycle commands. repl exec selects REPL automatically.",
+        help="Select the interface for symbol, edit and server commands. repl exec selects REPL automatically.",
     )
     parser.add_argument("--timeout", type=float, default=30.0, help="Timeout for one MCP operation.")
     parser.add_argument("--startup-timeout", type=float, default=120.0, help="Timeout for initial Serena/LSP startup.")
@@ -167,8 +167,8 @@ async def _run_async(ns) -> object:
     interface = ns.agent_interface or ("REPL" if ns.command == "repl" else "tools")
     if ns.command == "repl" and interface != "REPL":
         raise ValueError("repl exec requires the REPL interface")
-    if interface == "REPL" and ns.command not in {"repl", "server"}:
-        raise ValueError("Phase 2 REPL supports only repl exec and server lifecycle commands")
+    if interface == "REPL" and ns.command == "tool":
+        raise ValueError("tool list/call requires the Tools interface; use repl exec for REPL APIs")
     service_class = ReplService if interface == "REPL" else SerenaService
     service = service_class(
         project,

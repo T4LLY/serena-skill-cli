@@ -2,10 +2,12 @@ from __future__ import annotations
 
 import asyncio
 import re
+from collections.abc import Callable
 from dataclasses import replace
 from pathlib import Path
 
 from .errors import MCPCallError, MCPConnectionError, MCPSessionExpiredError, ReplSessionLostError, ServerStartError
+from .repl_commands import build_wrapped_cell, decode_wrapped_result
 from .service import SerenaService
 from .state import ServerState
 
@@ -46,7 +48,9 @@ class ReplService(SerenaService):
             project, context, timeout, startup_timeout, serena_command, language_backend, agent_interface="REPL"
         )
 
-    async def _call_with_state(self, state: ServerState, tool: str, arguments: dict) -> object:
+    async def _call_with_state(
+        self, state: ServerState, tool: str, arguments: dict, *, unwrap_string_result: bool = True
+    ) -> object:
         return await self.client.call_tool(
             state.url,
             tool,
@@ -54,10 +58,10 @@ class ReplService(SerenaService):
             session_id=state.mcp_session_id,
             protocol_version=state.mcp_protocol_version,
             timeout=self._tool_timeout(state),
-            unwrap_string_result=True,
+            unwrap_string_result=unwrap_string_result,
         )
 
-    async def _call_repl(self, state: ServerState, code: str) -> object:
+    async def _call_repl(self, state: ServerState, code: str, *, unwrap_string_result: bool = True) -> object:
         parameter, session = state.serena_session_parameter, state.serena_session_id
         if parameter not in {"session", "session_id"} or not session:
             raise ReplSessionLostError("Missing Serena REPL session; restart the REPL server")
@@ -65,7 +69,10 @@ class ReplService(SerenaService):
         limit = self._tool_timeout(state)
         try:
             return await asyncio.wait_for(
-                self._call_with_state(state, "serena_repl", {parameter: session, "code": code}), timeout=limit
+                self._call_with_state(
+                    state, "serena_repl", {parameter: session, "code": code},
+                    unwrap_string_result=unwrap_string_result,
+                ), timeout=limit
             )
         except TimeoutError as exc:
             raise MCPCallError("REPL execution timed out; result may be unknown; cell was not retried") from exc
@@ -125,6 +132,20 @@ class ReplService(SerenaService):
     async def execute(self, code: str) -> dict[str, object]:
         if not code.strip():
             raise ValueError("REPL code must not be empty")
+        return await self._execute_cell(lambda _state: code)
+
+    async def call_wrapped_tool(self, tool: str, arguments: dict, *, retry_safe: bool = False) -> object:
+        # All REPL cells retain the conservative no-ambiguous-replay policy,
+        # even when the high-level operation would be read-only in Tools.
+        result = await self._execute_cell(
+            lambda state: build_wrapped_cell(tool, arguments, state.language_backend),
+            unwrap_string_result=False,
+        )
+        return decode_wrapped_result(result["result"])
+
+    async def _execute_cell(
+        self, build_cell: Callable[[ServerState], str], *, unwrap_string_result: bool = True
+    ) -> dict[str, object]:
         # Serialize namespace operations and server lifecycle across CLI
         # processes. Do not use the generic Tools recovery/replay policy.
         async with self.server_manager.lifecycle_lock():
@@ -138,13 +159,17 @@ class ReplService(SerenaService):
                 state = await self._ensure_session_locked(state)
                 try:
                     await self._check_namespace(state)
-                    result = await self._call_repl(state, code)
+                    result = await self._call_repl(
+                        state, build_cell(state), unwrap_string_result=unwrap_string_result
+                    )
                 except MCPSessionExpiredError:
                     # HTTP 404 rejects the request before dispatch. The Serena
                     # namespace is independent of the MCP transport session.
                     state = await self._initialize_existing_server(state)
                     await self._check_namespace(state)
-                    result = await self._call_repl(state, code)
+                    result = await self._call_repl(
+                        state, build_cell(state), unwrap_string_result=unwrap_string_result
+                    )
             except MCPConnectionError as exc:
                 if isinstance(exc, MCPSessionExpiredError) or self.server_manager.is_live(state):
                     raise

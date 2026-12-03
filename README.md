@@ -28,11 +28,12 @@ serena init
 ```
 
 
-## Serena 2.x REPL (Phase 2)
+## Serena 2.x REPL
 
 REPL is opt-in and uses a separate managed Serena process, state file and log under
 `projects/<project-id>/repl`. Existing `symbol`, `edit`, `tool` and `server` commands
-continue to use Tools by default. No bridge daemon or MCP registration is needed.
+continue to use Tools by default. Select `--agent-interface REPL` before `symbol`
+or `edit` to run the same high-level command through the REPL. No bridge daemon or MCP registration is needed.
 Use the same `--project`, `--context` and `--language-backend` settings across calls.
 
 ```powershell
@@ -65,8 +66,45 @@ and other side effects. Only execute trusted code. Ambiguous failures and timeou
 are never automatically replayed. A timeout does not guarantee cancellation on the
 server. Serena 2.x represents Python exceptions as ordinary textual results; callers
 must inspect `result` (a zero CLI exit code only confirms a successful MCP response).
-High-level `symbol`/`edit` commands remain on Tools until Phase 3. Both server
-processes can access the same project; avoid concurrent conflicting edits.
+High-level `symbol`/`edit` commands use a checked result envelope internally so
+REPL Python exceptions become nonzero CLI errors rather than successful output.
+They return the classic tool output shape (not the raw `repl exec` session envelope)
+and use the same argument mapping, backend-specific option validation and upstream
+result renderers as Tools. The high-level commands are opt-in; default Tools calls
+remain unchanged. No automatic fallback to Tools is attempted after an error.
+
+```powershell
+serena-cli --agent-interface REPL symbol overview src/example.py
+serena-cli --agent-interface REPL symbol find Foo --path src/example.py --body
+serena-cli --agent-interface REPL edit replace-body Foo --path src/example.py --content-file body.txt
+serena-cli repl exec --code 's.info("lsp")'
+```
+
+LSP and JetBrains share `s.edit` for body replacement and insertion, and use
+`s.lsp` or `s.jb` for backend-specific reads, rename and safe-delete. The existing
+JetBrains diagnostics restriction still applies. JetBrains wildcard-only search
+has a classic-tool-specific overview fallback, so the REPL wrapper rejects it;
+use `symbol overview` explicitly or keep the Tools interface. Disabled upstream
+facade methods remain disabled. `tool list/call` is Tools-only; discover REPL
+capabilities through `s.info(...)`. Both server processes can access the same
+project; avoid concurrent conflicting edits.
+
+### Batching and measurement
+
+A single high-level REPL command has a namespace guard request plus the actual
+operation, versus the usual single warm Tools request. Select REPL primarily
+for batching/filtering rather than assuming single operations are faster. For
+example, count references without transferring the complete reference listing:
+
+```powershell
+serena-cli repl exec --code 'len(s.lsp.find_referencing_symbols("Foo", "src/example.py").references)'
+```
+
+The real-Serena integration test compares Tools/REPL read output, exercises a
+REPL edit and reports warm CLI wall time and JSON output bytes for two separate
+reads versus a batch. Run with `uv run pytest -q -s -m integration -rs` to see the
+measurements; output bytes are not tokenizer measurements. No speed threshold is
+imposed because language-server and host performance vary.
 
 
 ## Install this CLI
