@@ -40,6 +40,8 @@ class SerenaService:
         startup_timeout: float = 120.0,
         serena_command: str | None = None,
         language_backend: str | None = None,
+        *,
+        agent_interface: str = "tools",
     ):
         self.project = project.resolve()
         self.context = context
@@ -53,6 +55,7 @@ class SerenaService:
             startup_timeout=self.startup_timeout,
             serena_command=self.serena_command,
             language_backend=self.language_backend,
+            agent_interface=agent_interface,
         )
         self.paths = self.server_manager.paths
         self.client = MCPClient(timeout=timeout)

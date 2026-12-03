@@ -26,6 +26,8 @@ class ServerState:
     language_backend_override: str | None = None
     version: int = CURRENT_STATE_VERSION
     agent_interface: str | None = "tools"
+    serena_session_id: str | None = None
+    serena_session_parameter: str | None = None
 
     @property
     def has_cached_session(self) -> bool:
@@ -77,6 +79,16 @@ class ServerState:
                 state.agent_interface is None
                 or (type(state.agent_interface) is str and state.agent_interface in ("tools", "REPL"))
             )
+            and (
+                (state.serena_session_id is None and state.serena_session_parameter is None)
+                or (
+                    state.agent_interface == "REPL"
+                    and type(state.serena_session_id) is str
+                    and bool(state.serena_session_id)
+                    and type(state.serena_session_parameter) is str
+                    and state.serena_session_parameter in {"session", "session_id"}
+                )
+            )
             and type(state.version) is int
         ):
             return None
@@ -85,7 +97,12 @@ class ServerState:
     def save(self, path: Path) -> None:
         path.parent.mkdir(parents=True, exist_ok=True)
         temp = path.with_suffix(f".tmp-{os.getpid()}")
-        temp.write_text(json.dumps(asdict(self), indent=2, sort_keys=True), encoding="utf-8")
+        data = asdict(self)
+        if self.agent_interface != "REPL":
+            # Keep the existing Tools state format readable by v0.1.5.
+            data.pop("serena_session_id")
+            data.pop("serena_session_parameter")
+        temp.write_text(json.dumps(data, indent=2, sort_keys=True), encoding="utf-8")
         try:
             for attempt in range(3):
                 try:

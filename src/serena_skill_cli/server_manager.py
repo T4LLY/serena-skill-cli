@@ -42,13 +42,17 @@ class ServerManager:
         startup_timeout: float,
         serena_command: str | None = None,
         language_backend: str | None = None,
+        agent_interface: str = "tools",
     ) -> None:
         self.project = project.resolve()
         self.context = context
         self.startup_timeout = startup_timeout
         self.serena_command = serena_command
         self.language_backend = language_backend
-        self.paths = ProjectPaths.for_project(self.project)
+        if agent_interface not in {"tools", "REPL"}:
+            raise ValueError(f"Unknown Serena interface: {agent_interface}")
+        self.agent_interface = agent_interface
+        self.paths = ProjectPaths.for_project(self.project, agent_interface=agent_interface)
 
     def lifecycle_lock(self) -> FileLock:
         return FileLock(self.paths.lock_file, timeout=self.startup_timeout)
@@ -78,7 +82,8 @@ class ServerManager:
             state.version not in SUPPORTED_STATE_VERSIONS
             or not self.same_project(state)
             or state.context != self.context
-            or state.agent_interface != "tools"
+            or state.agent_interface != self.agent_interface
+            or (self.agent_interface == "REPL" and not state.serena_session_id)
         ):
             return False
         # Before state v4, language_backend mixed the requested override with
@@ -151,6 +156,7 @@ class ServerManager:
                     command=self.serena_command,
                     language_backend=self.language_backend,
                     agent_interface_supported=agent_interface_supported,
+                    agent_interface=self.agent_interface,
                 )
                 for attempt in range(3):
                     if proc.poll() is not None:

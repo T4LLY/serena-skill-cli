@@ -10,14 +10,14 @@ OpenCode -> shell -> serena-cli -> localhost Streamable HTTP MCP -> Serena -> LS
 
 OpenCode must **not** also register Serena as an MCP server, otherwise the fixed tool-schema token cost remains.
 
-Each project gets one automatically managed Serena server. The CLI stores PID/port/url plus the negotiated MCP session ID/protocol version under the user state directory; project source is never copied there. No additional bridge daemon is created.
+Each project gets one automatically managed Serena Tools server, and a separate REPL server only when explicitly used. The CLI stores PID/port/url plus the negotiated MCP session ID/protocol version under the user state directory; project source is never copied there. No additional bridge daemon is created.
 
 ## Requirements
 
 - Python 3.11-3.14
 - Serena installed and initialized
 - `serena` available on PATH (or set `SERENA_SKILL_SERENA_COMMAND`)
-- Serena 1.x and 2.x classic Tools interface. On a cold start the CLI inspects `start-mcp-server --help` and explicitly selects `--agent-interface tools` when available. The effective interface is checked through `tools/list` at cold start. A project-level `agent_interface: REPL` can override the CLI option in Serena 2.x; in that case set it to `tools` or remove the override yourself. The CLI does not rewrite your Serena configuration. REPL is not used in this release.
+- Serena 1.x and 2.x classic Tools interface. On a cold start the CLI inspects `start-mcp-server --help` and explicitly selects `--agent-interface tools` when available. The effective interface is checked through `tools/list` at cold start. A project-level `agent_interface: REPL` can override the CLI option in Serena 2.x; in that case set it to `tools` or remove the override yourself. The CLI does not rewrite your Serena configuration.
 - State files without a recorded agent interface remain readable, but the next operation replaces the old managed server once, using the existing PID-ownership checks. Warm calls add no capability probe or MCP round trip.
 
 Current Serena installation:
@@ -26,6 +26,48 @@ Current Serena installation:
 uv tool install -p 3.13 serena-agent
 serena init
 ```
+
+
+## Serena 2.x REPL (Phase 2)
+
+REPL is opt-in and uses a separate managed Serena process, state file and log under
+`projects/<project-id>/repl`. Existing `symbol`, `edit`, `tool` and `server` commands
+continue to use Tools by default. No bridge daemon or MCP registration is needed.
+Use the same `--project`, `--context` and `--language-backend` settings across calls.
+
+```powershell
+serena-cli repl exec --code "value = 41"
+serena-cli repl exec --code "value + 1"
+serena-cli repl exec --file analysis.py
+serena-cli --agent-interface REPL server status --probe
+serena-cli --agent-interface REPL server restart
+serena-cli --agent-interface REPL server stop
+```
+
+The output is a JSON object with `session` (the Serena session, not the MCP ID) and
+`result`. The last expression is returned by Serena; `print` is not a result channel.
+JSON-formatted result strings are decoded, while other output is preserved as text.
+Serena 2.0 uses `session_id` and 2.1 uses `session`; the CLI obtains both from
+`initial_instructions`. A project-level Tools override can prevent REPL startup;
+the CLI reports the mismatch and does not change the configuration.
+
+The session is shared by REPL invocations of the same managed project, not by
+individual agent conversations. A lifecycle lock serializes cells across CLI processes.
+REPL state lives in Serena's memory; it survives CLI exits and MCP session refresh,
+but not a Serena restart or upstream idle/LRU eviction. A private namespace marker
+is checked before executing each cell. On detected namespace loss, a new namespace
+is prepared and the requested cell is **not** automatically executed. Reinitialize
+variables explicitly; `server restart` or `stop` deliberately discards the namespace.
+The marker check adds one request to the REPL warm path, not the Tools warm path.
+
+REPL accepts arbitrary Python executed by Serena, with possible file modifications
+and other side effects. Only execute trusted code. Ambiguous failures and timeouts
+are never automatically replayed. A timeout does not guarantee cancellation on the
+server. Serena 2.x represents Python exceptions as ordinary textual results; callers
+must inspect `result` (a zero CLI exit code only confirms a successful MCP response).
+High-level `symbol`/`edit` commands remain on Tools until Phase 3. Both server
+processes can access the same project; avoid concurrent conflicting edits.
+
 
 ## Install this CLI
 

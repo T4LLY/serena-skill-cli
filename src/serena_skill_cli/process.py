@@ -52,6 +52,7 @@ def build_server_command(
     language_backend: str | None = None,
     *,
     supports_agent_interface: bool = False,
+    agent_interface: str = "tools",
 ) -> list[str]:
     result = [
         *parse_serena_command(command),
@@ -75,8 +76,12 @@ def build_server_command(
     ]
     if language_backend is not None:
         result.extend(["--language-backend", language_backend])
+    if agent_interface not in {"tools", "REPL"}:
+        raise ValueError(f"Unknown Serena interface: {agent_interface}")
     if supports_agent_interface:
-        result.extend(["--agent-interface", "tools"])
+        result.extend(["--agent-interface", agent_interface])
+    elif agent_interface == "REPL":
+        raise ServerStartError("REPL requires Serena 2.x with --agent-interface support")
     return result
 
 
@@ -129,6 +134,7 @@ def spawn_server(
     language_backend: str | None = None,
     *,
     agent_interface_supported: bool | None = None,
+    agent_interface: str = "tools",
 ) -> subprocess.Popen:
     if agent_interface_supported is None:
         agent_interface_supported = supports_agent_interface(project, command)
@@ -139,6 +145,7 @@ def spawn_server(
         command,
         language_backend,
         supports_agent_interface=agent_interface_supported,
+        agent_interface=agent_interface,
     )
     log_file.parent.mkdir(parents=True, exist_ok=True)
     # Keep only the current server run. This prevents an unattended daemon from

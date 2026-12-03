@@ -10,6 +10,7 @@ from typing import Never
 from . import __version__
 from .output import render
 from .project import resolve_project
+from .repl_adapter import ReplService
 from .service import SerenaService
 from .tools import (
     LANGUAGE_BACKENDS,
@@ -52,6 +53,10 @@ def build_parser() -> argparse.ArgumentParser:
             "Pass a per-instance backend selection to Serena. "
             "A project-level language_backend may still take precedence."
         ),
+    )
+    parser.add_argument(
+        "--agent-interface", choices=("tools", "REPL"),
+        help="Select the managed server for lifecycle commands. repl exec selects REPL automatically.",
     )
     parser.add_argument("--timeout", type=float, default=30.0, help="Timeout for one MCP operation.")
     parser.add_argument("--startup-timeout", type=float, default=120.0, help="Timeout for initial Serena/LSP startup.")
@@ -135,6 +140,13 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("name")
     p.add_argument("--args-json", default="{}", help="JSON object passed as tool arguments.")
 
+    repl = sub.add_parser("repl", help="Execute Python code in Serena 2.x REPL.")
+    repl_sub = repl.add_subparsers(dest="repl_command", required=True)
+    p = repl_sub.add_parser("exec")
+    code = p.add_mutually_exclusive_group(required=True)
+    code.add_argument("--code")
+    code.add_argument("--file", type=Path)
+
     server = sub.add_parser("server", help="Manage the per-project Serena server.")
     servers = server.add_subparsers(dest="server_command", required=True)
     servers.add_parser("start")
@@ -152,7 +164,13 @@ def build_parser() -> argparse.ArgumentParser:
 
 async def _run_async(ns) -> object:
     project = resolve_project(ns.project)
-    service = SerenaService(
+    interface = ns.agent_interface or ("REPL" if ns.command == "repl" else "tools")
+    if ns.command == "repl" and interface != "REPL":
+        raise ValueError("repl exec requires the REPL interface")
+    if interface == "REPL" and ns.command not in {"repl", "server"}:
+        raise ValueError("Phase 2 REPL supports only repl exec and server lifecycle commands")
+    service_class = ReplService if interface == "REPL" else SerenaService
+    service = service_class(
         project,
         context=ns.context,
         timeout=ns.timeout,
@@ -161,6 +179,11 @@ async def _run_async(ns) -> object:
         language_backend=ns.language_backend,
     )
 
+    if ns.command == "repl":
+        assert isinstance(service, ReplService)
+        code = ns.code if ns.code is not None else ns.file.read_text(encoding="utf-8-sig")
+        return await service.execute(code)
+
     if ns.command == "server":
         if ns.server_command == "status":
             return await service.status(probe=ns.probe)
@@ -168,10 +191,16 @@ async def _run_async(ns) -> object:
             await asyncio.to_thread(service.stop)
             return {"stopped": True}
         if ns.server_command == "restart":
+            if isinstance(service, ReplService):
+                state = await service.repl_lifecycle(restart=True)
+                return {"pid": state.pid, "url": state.url, "language_backend": state.language_backend}
             state, language_backend = await service._server_lifecycle(restart=True)
             return {"pid": state.pid, "url": state.url, "language_backend": language_backend}
         if ns.server_command == "logs":
             return service.log_tail(ns.lines)
+        if isinstance(service, ReplService):
+            state = await service.repl_lifecycle()
+            return {"pid": state.pid, "url": state.url, "language_backend": state.language_backend}
         state, language_backend = await service._server_lifecycle()
         return {"pid": state.pid, "url": state.url, "language_backend": language_backend}
 

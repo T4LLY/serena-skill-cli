@@ -31,7 +31,7 @@ def _error_text(data: dict[str, Any]) -> str:
     return f"{text[:_MAX_ERROR_FALLBACK_LENGTH]}..."
 
 
-def _normalize_result(result: Any) -> Any:
+def _normalize_result(result: Any, *, unwrap_string_result: bool = False) -> Any:
     data = result.model_dump(by_alias=True, exclude_none=True) if hasattr(result, "model_dump") else result
     if not isinstance(data, dict):
         return data
@@ -41,6 +41,16 @@ def _normalize_result(result: Any) -> Any:
     if structured is None:
         structured = data.get("structured_content")
     if structured is not None:
+        if (
+            unwrap_string_result
+            and isinstance(structured, dict)
+            and set(structured) == {"result"}
+            and isinstance(structured["result"], str)
+        ):
+            try:
+                return json.loads(structured["result"])
+            except json.JSONDecodeError:
+                return structured["result"]
         return structured
     content = data.get("content")
     if isinstance(content, list):
@@ -255,6 +265,7 @@ class MCPClient:
         session_id: str | None = None,
         protocol_version: str | None = None,
         timeout: float | None = None,
+        unwrap_string_result: bool = False,
     ) -> Any:
         if session_id and protocol_version:
             result = await self._cached_request(
@@ -265,10 +276,10 @@ class MCPClient:
                 {"name": tool, "arguments": arguments},
                 timeout=timeout,
             )
-            return _normalize_result(result)
+            return _normalize_result(result, unwrap_string_result=unwrap_string_result)
 
         async def op(session):
             result = await session.call_tool(tool, arguments=arguments)
-            return _normalize_result(result)
+            return _normalize_result(result, unwrap_string_result=unwrap_string_result)
 
         return await self._legacy_session(url, op, timeout=timeout)

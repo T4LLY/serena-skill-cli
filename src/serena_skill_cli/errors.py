@@ -26,5 +26,9 @@ class SerenaToolError(SerenaSkillError):
     pass
 
 
+class ReplSessionLostError(SerenaSkillError):
+    """The previous REPL namespace is no longer available."""
+
+
 class ToolUnavailableError(SerenaSkillError):
     pass

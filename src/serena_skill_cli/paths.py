@@ -32,9 +32,11 @@ class ProjectPaths:
     log_file: Path
 
     @classmethod
-    def for_project(cls, project: Path) -> ProjectPaths:
+    def for_project(cls, project: Path, *, agent_interface: str = "tools") -> ProjectPaths:
         root = state_root()
         project_dir = root / "projects" / project_id(project)
+        if agent_interface == "REPL":
+            project_dir = project_dir / "repl"
         return cls(
             root=root,
             project_dir=project_dir,
